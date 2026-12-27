@@ -7,6 +7,7 @@
 import type { CreativeProject, CreativeStage, ClueStatus, LockKind } from '../types/creative';
 import { resolveWorldDimKey } from './worldDimensions';
 import { SPREADS } from '../data/spreads';
+import { isReadToolName, executeReadTool, READ_TOOLS_PROMPT, type ReadToolContext } from './agentReadTools';
 
 export interface ToolCallSpec {
   name: string;
@@ -18,6 +19,7 @@ export interface ToolRunLog {
   summary: string;
   ok: boolean;
   result: string;
+  kind?: 'read' | 'write'; // 只读查询还是写入/界面操作（用于 UI 徽标与模型反馈说明）
 }
 
 export interface AgentWorkspaceCommand {
@@ -123,6 +125,11 @@ const FIELD_ALIASES: Record<string, keyof CreativeProject> = {
   personaFlaw: 'personaFlaw', 人设缺陷: 'personaFlaw', 核心缺陷: 'personaFlaw', 人设缺陷与口癖: 'personaFlaw',
   ironRules: 'ironRules', 铁律: 'ironRules', 大纲铁律: 'ironRules',
   spoilerLines: 'spoilerLines', 边界线: 'spoilerLines', boardline: 'spoilerLines', 信息边界: 'spoilerLines',
+  avoidTropes: 'avoidTropes', 想避开的套路: 'avoidTropes', 避坑套路: 'avoidTropes', 套路规避: 'avoidTropes',
+  draftInitial: 'draftInitial', 初稿: 'draftInitial', 初稿快照: 'draftInitial',
+  draftEdited: 'draftEdited', 修改稿: 'draftEdited', 人的修改稿: 'draftEdited',
+  draftAiReport: 'draftAiReport', 改稿报告: 'draftAiReport', AI改稿报告: 'draftAiReport',
+  lastAiOutput: 'lastAiOutput', 上次AI输出: 'lastAiOutput', 最近直连输出: 'lastAiOutput',
   worldOverview: 'worldOverview', 世界总纲: 'worldOverview', 世界观总纲: 'worldOverview',
   worldTaboos: 'worldTaboos', 世界铁律: 'worldTaboos', 世界铁律与禁忌: 'worldTaboos', 世界禁忌: 'worldTaboos',
   worldGlossary: 'worldGlossary', 术语表: 'worldGlossary', 名词表: 'worldGlossary', 专有名词: 'worldGlossary', 专有名词与术语表: 'worldGlossary',
@@ -143,7 +150,8 @@ const FIELD_LABELS: Record<string, string> = {
   ironRules: '大纲铁律', spoilerLines: '边界线', worldOverview: '世界总纲', worldTaboos: '世界铁律与禁忌',
   worldGlossary: '专有名词与术语表', referenceNotes: '参考作品笔记', chapterNum: '章号', chapterTask: '本章任务',
   knownInfo: '本章已知信息', unknownInfo: '本章未知信息', prevChapterEnd: '上一章结尾', bannedWords: '个人禁用词',
-  worldMode: '世界观模式',
+  worldMode: '世界观模式', avoidTropes: '想避开的套路', draftInitial: '初稿快照', draftEdited: '修改稿',
+  draftAiReport: 'AI 改稿报告', lastAiOutput: '最近直连 AI 输出',
 };
 
 const LIST_FIELDS = new Set(['ironRules', 'spoilerLines', 'worldTaboos']);
@@ -167,6 +175,7 @@ const PAGE_TAB_MAP: Record<string, AgentWorkspaceCommand['tab']> = {
 export function executeProjectTools(
   project: CreativeProject,
   calls: ToolCallSpec[],
+  ctx?: ReadToolContext,
 ): { nextProject: CreativeProject; logs: ToolRunLog[]; workspaceCmds: AgentWorkspaceCommand[] } {
   let next: CreativeProject = {
     ...project,
@@ -180,6 +189,10 @@ export function executeProjectTools(
   const workspaceCmds: AgentWorkspaceCommand[] = [];
 
   for (const call of calls) {
+    if (isReadToolName(call.name)) {
+      logs.push(executeReadTool(call, next, ctx || {}));
+      continue;
+    }
     const name = call.name;
     const a = call.args || {};
     try {
@@ -310,12 +323,30 @@ export function executeProjectTools(
     }
   }
 
+  for (const l of logs) { if (!l.kind) l.kind = 'write'; }
   return { nextProject: next, logs, workspaceCmds };
 }
 
 export function buildToolFeedbackPrompt(logs: ToolRunLog[]): string {
-  const lines = logs.map((l, i) => `${i + 1}. 工具 ${l.name}：${l.ok ? '执行成功' : '执行未成功'} — ${l.result}`);
-  return `[系统反馈：工作台工具已执行]\n${lines.join('\n')}\n\n请用简洁中文向用户汇报你刚刚在工作台完成了哪些具体修改（不要逐字复述技术字段名）。如果还有未完成的必要后续操作可继续调用工具，否则直接给出结论，不要重复调用刚才已经成功的工具。`;
+  let used = 0;
+  const MAX_TOTAL = 65000;
+  const lines: string[] = [];
+  for (let i = 0; i < logs.length; i++) {
+    const l = logs[i];
+    let body = l.result || '';
+    const remaining = MAX_TOTAL - used;
+    if (remaining <= 200) { lines.push(`${i + 1}. 工具 ${l.name}（结果过长未展开）`); continue; }
+    if (body.length > Math.min(26000, remaining - 50)) {
+      body = body.slice(0, Math.min(26000, remaining - 80)) + '\n…（本条工具返回过长已在此处截断，如需后半部分请缩小范围分段读取）';
+    }
+    used += body.length;
+    lines.push(`--- 工具 ${i + 1} · ${l.name}（${l.kind === 'read' ? '只读查询' : '工作台写入/操作'} · ${l.ok ? '成功' : '未成功'} · ${l.summary}）---\n${body}`);
+  }
+  const hasWrite = logs.some((l) => l.kind !== 'read');
+  const guide = hasWrite
+    ? '请结合上面的执行结果继续处理：读取类结果用于你接下来的分析依据，写入类结果请核对是否成功。若还有未完成的必要操作可继续调用工具（一次回复可并发多个互不依赖的工具块）；全部完成后用简洁中文向用户汇报结论，不要逐字复述技术字段名或重复执行已成功的操作。'
+    : '以上是 AI 主动请求读取的应用内资料原文。请直接基于这些资料继续分析、对比或回答用户的问题（引用具体牌名/字段内容作为依据），不要向用户罗列技术工具名或字段 key；如果当前资料已经足够，直接给出完整结论并停止调用工具，不要重复读取相同内容。';
+  return `[系统反馈：工作台工具已执行，详细结果如下]\n\n${lines.join('\n\n')}\n\n【下一步指引】${guide}`;
 }
 
 export const AGENT_TOOLS_PROMPT = `
@@ -329,7 +360,7 @@ export const AGENT_TOOLS_PROMPT = `
 
 可用工具列表：
 1. update_fields — 批量更新工作台文本字段。args: {"fields": {"字段key": "值"}, "mode": "set" 或 "append"}（默认 set；append 追加文本，铁律/边界线/世界铁律自动按行去重）。
-   可写字段 key：bookTitle 书名、seedIdea 点子种子、premiseNotes 开题准备笔记、premiseExtraPrompt 本轮补充要求、premiseSummary 全书立项骨架(定稿，谨慎覆盖)、volumeGoal 本卷目标任务、volumeOutline 本卷走法(定稿，谨慎覆盖)、povCharacter 视角角色、personaFlaw 人设缺陷与口癖、ironRules 大纲铁律、spoilerLines 边界线(boardline)、worldOverview 世界总纲、worldTaboos 世界铁律与禁忌、worldGlossary 专有名词与术语表、worldMode 世界观模式(realistic 现实校园都市 / fantasy 架空幻想)、referenceNotes 参考作品笔记、chapterNum 章号、chapterTask 本章任务、knownInfo 已知信息、unknownInfo 未知信息、bannedWords 禁用词。
+   可写字段 key：bookTitle 书名、seedIdea 点子种子、premiseNotes 开题准备笔记、premiseExtraPrompt 本轮补充要求、premiseSummary 全书立项骨架(定稿，谨慎覆盖)、volumeGoal 本卷目标任务、volumeOutline 本卷走法(定稿，谨慎覆盖)、povCharacter 视角角色、personaFlaw 人设缺陷与口癖、ironRules 大纲铁律、spoilerLines 边界线(boardline)、worldOverview 世界总纲、worldTaboos 世界铁律与禁忌、worldGlossary 专有名词与术语表、worldMode 世界观模式(realistic 现实校园都市 / fantasy 架空幻想)、referenceNotes 参考作品笔记、avoidTropes 想避开的套路、chapterNum 章号、chapterTask 本章任务、knownInfo 已知信息、unknownInfo 未知信息、bannedWords 禁用词；draftInitial 初稿快照与 draftEdited 修改稿（长正文写入，覆盖前先向用户说明）。
 2. set_world_notes — 写入世界观七维笔记（自动按当前世界模式匹配维度名）。args: {"notes": {"维度名或id": "具体内容"}, "mode": "set" 或 "append"}。维度 id：origin, power, geography, daily, crack, faith, coreWorld（也可直接写中文维度名如「力量本源」「核心动力」「空间与场景地图」）。
 3. add_info_lock — 新增知情锁。args: {"kind": "名字锁|道具/线索锁|心理刻度锁|词语禁令", "content": "锁定内容", "unlockAt": "计划解锁位置"}。
 4. add_clue_track — 新增伏笔追踪。args: {"summary": "伏笔摘要", "code": "可选编号如F03", "plantedAt": "埋设位置", "trueMeaning": "真实含义", "plannedPayoff": "计划回收", "status": "未回收|半收|已收|允许永久留白"}。
@@ -342,14 +373,14 @@ export const AGENT_TOOLS_PROMPT = `
 - 用户明确要求「写进/填入/添加到工作台某处」「帮我改某字段」「切到某阶段」「打开某页面」时才调用工具；纯讨论、头脑风暴、写建议方案时**不要**调用工具，把建议留在对话里让用户审阅。
 - 用户让你写具体设定但没指定放哪时，世界观内容用 set_world_notes 或 worldOverview/worldTaboos/worldGlossary；规则铁律用 update_fields 写入 ironRules。
 - 覆盖「premiseSummary 全书立项骨架」「volumeOutline 本卷走法」这类已拍板定稿前，先在正文里明确说明将覆盖定稿，仅在用户已同意或要求拍板时执行。
-- 工具执行后系统会自动把执行结果发回给你，请基于结果简短确认，不要重复执行同一成功操作；单次回复最多输出 8 个工具块。`;
+- 工具执行后系统会自动把执行结果发回给你，请基于结果简短确认，不要重复执行同一成功操作；单次回复最多输出 8 个工具块；一轮对话最多连续自动执行 6 轮工具批次，善用「同一条回复并发多个工具块」提高效率。` + READ_TOOLS_PROMPT;
 
 const TOOL_UNDO_KEYS: (keyof CreativeProject)[] = [
   'bookTitle', 'seedIdea', 'premiseFocus', 'premiseExtraPrompt', 'premiseNotes', 'premiseSummary',
   'volumeGoal', 'volumeOutline', 'volumeUnit', 'povCharacter', 'personaFlaw', 'ironRules', 'spoilerLines',
   'worldOverview', 'worldTaboos', 'worldGlossary', 'worldMode', 'referenceNotes', 'chapterNum', 'chapterTask',
   'knownInfo', 'unknownInfo', 'prevChapterEnd', 'bannedWords', 'worldNotes', 'infoLocks', 'clueTracks',
-  'draftNotes', 'rules', 'creativeStage',
+  'draftNotes', 'rules', 'creativeStage', 'avoidTropes', 'draftInitial', 'draftEdited', 'draftAiReport', 'lastAiOutput',
 ];
 
 /** 撤销时只还原工具可修改的工作台字段，保留当前最新对话记录与抽牌等其他状态 */

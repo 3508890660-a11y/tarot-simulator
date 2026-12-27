@@ -122,3 +122,21 @@ export interface ReadingRecord {
   aiReading?: string;
   aiReadingAt?: string;
 }
+
+/** 牌桌实时状态快照：供 AI 对话侧边栏通过只读工具按需读取 */
+export interface LiveTableSnapshot {
+  mode: 'fortune' | 'creation';
+  spreadId: SpreadId;
+  phase: 'idle' | 'shuffling' | 'drawing';
+  topic: TopicId;
+  question: string;
+  optionA: string;
+  optionB: string;
+  optionC: string;
+  deckPool: DeckPool;
+  reversedRatio: number;
+  reversedRandom: boolean;
+  remainingCount: number;
+  drawn: DrawnCard[];
+  aiReading: string;
+}

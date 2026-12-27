@@ -3,7 +3,7 @@ import {
   Sparkles, Shuffle, Layers, Wand2, RotateCcw, RotateCw, Copy, Download, Save, BookOpen,
   Volume2, VolumeX, Scissors, Check, ChevronLeft, ChevronRight, LayoutGrid,
 } from 'lucide-react';
-import type { DeckPool, DrawnCard, ReadingRecord, SpreadId, TopicId } from '@/types/tarot';
+import type { LiveTableSnapshot, DeckPool, DrawnCard, ReadingRecord, SpreadId, TopicId } from '@/types/tarot';
 import type { CreativeProject, CreativeStage, DrawArchiveItem, TableMode } from '@/types/creative';
 import type { BookShelfBundle } from '@/lib/bookshelf';
 import type { StudioTab } from './CreativeStudio';
@@ -44,6 +44,7 @@ interface Props {
   spreadRequest?: { spreadId: SpreadId; nonce: number } | null;
   bookShelf?: BookShelfBundle;
   tableDrawRequest?: { spreadId: SpreadId; cards: DrawnCard[]; stage?: CreativeStage; nonce: number } | null;
+  onLiveStateChange?: (snap: LiveTableSnapshot) => void;
   onOpenStudioTab?: (tab: StudioTab) => void;
   onArchiveDraw?: (item: DrawArchiveItem) => void;
 }
@@ -105,6 +106,7 @@ export const ReadingTable: React.FC<Props> = ({
   spreadRequest,
   bookShelf,
   tableDrawRequest,
+  onLiveStateChange,
   onOpenStudioTab,
   onArchiveDraw,
 }) => {
@@ -195,6 +197,16 @@ export const ReadingTable: React.FC<Props> = ({
     else setAiReading('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, loadRecord]);
+
+  // Emit live table snapshot for AI chat sidebar read tools (ref-based, avoids App re-render)
+  useEffect(() => {
+    if (!onLiveStateChange) return;
+    onLiveStateChange({
+      mode, spreadId: spread.id, phase, topic, question, optionA, optionB, optionC,
+      deckPool, reversedRatio, reversedRandom, remainingCount: remainingDeck.length,
+      drawn: drawn.map((c) => ({ ...c })), aiReading,
+    });
+  }, [mode, spread.id, phase, topic, question, optionA, optionB, optionC, deckPool, reversedRatio, reversedRandom, remainingDeck.length, drawn, aiReading, onLiveStateChange]);
 
   // Load a record from History tab
   useEffect(() => {

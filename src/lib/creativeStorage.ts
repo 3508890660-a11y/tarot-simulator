@@ -140,7 +140,7 @@ export function mergeCreativeProject(raw: unknown): CreativeProject {
             createdAt: typeof o.createdAt === 'string' ? o.createdAt : new Date().toISOString(),
             ...(interrupted ? { interrupted: true } : {}),
             ...(truncated ? { truncated: true } : {}),
-            ...(Array.isArray(o.toolRuns) ? { toolRuns: o.toolRuns.filter((tr): tr is { name: string; summary?: unknown; ok?: unknown; result?: unknown } => Boolean(tr && typeof tr === 'object' && typeof (tr as { name?: unknown }).name === 'string')).map((tr) => ({ name: tr.name, summary: String(tr.summary || ''), ok: Boolean(tr.ok), result: String(tr.result || '') })).slice(0, 20) } : {}),
+            ...(Array.isArray(o.toolRuns) ? { toolRuns: o.toolRuns.filter((tr): tr is { name: string; summary?: unknown; ok?: unknown; result?: unknown } => Boolean(tr && typeof tr === 'object' && typeof (tr as { name?: unknown }).name === 'string')).map((tr) => ({ name: tr.name, summary: String(tr.summary || ''), ok: Boolean(tr.ok), result: String(tr.result || ''), ...((tr as { kind?: unknown }).kind === 'read' ? { kind: 'read' as const } : {}) })).slice(0, 20) } : {}),
           };
         })
       : [],

@@ -1,7 +1,7 @@
 import { SPREADS } from './data/spreads';
-import { Suspense, lazy, useCallback, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useMemo, useRef, useState } from 'react';
 import { Sparkles, Layers, BookOpen, History, Volume2, VolumeX, Star, Feather, KeyRound } from 'lucide-react';
-import type { ReadingRecord, TopicId } from '@/types/tarot';
+import type { LiveTableSnapshot, ReadingRecord, TopicId } from '@/types/tarot';
 import { ReadingTable } from './components/ReadingTable';
 import { CardLibrary } from './components/CardLibrary';
 import { HistoryView } from './components/HistoryView';
@@ -162,6 +162,9 @@ export function App() {
   }), [shelf.books, activeBook.id, setRawShelf]);
   const patchProject = useCallback((patch: Partial<CreativeProject>) => updateProject((prev) => ({ ...prev, ...patch })), [updateProject]);
   const [tableMode, setTableMode] = useLocalStorage<TableMode>('astral-table-mode', 'fortune');
+  const liveTableRef = useRef<LiveTableSnapshot | null>(null);
+  const handleLiveTableStateChange = useCallback((snap: LiveTableSnapshot) => { liveTableRef.current = snap; }, []);
+  const getLiveTable = useCallback(() => liveTableRef.current, []);
   const [spreadRequest, setSpreadRequest] = useState<{ spreadId: SpreadId; nonce: number } | null>(null);
   const [studioTabRequest, setStudioTabRequest] = useState<{ tab: StudioTab; nonce: number } | null>(null);
 
@@ -330,6 +333,7 @@ export function App() {
         <div className={tab === 'table' ? '' : 'hidden'}>
           <ReadingTable
             onUpsertRecord={upsertRecord}
+            onLiveStateChange={handleLiveTableStateChange}
             soundEnabled={soundEnabled}
             onToggleSound={() => setSoundEnabled((v) => !v)}
             onOpenCard={(info) => setModalInfo(info)}
@@ -392,7 +396,7 @@ export function App() {
       </main>
 
       <CardDetailModal info={modalInfo} topic={topic} onClose={closeModal} />
-      <ChatSidebar project={project} onUpdateProject={updateProject} onWorkspaceCommand={handleAgentWorkspaceCommand} />
+      <ChatSidebar project={project} onUpdateProject={updateProject} onWorkspaceCommand={handleAgentWorkspaceCommand} bookShelf={bookShelf} records={records} getLiveTable={getLiveTable} />
       <ApiSettingsModal />
     </div>
     </ChatSidebarProvider>

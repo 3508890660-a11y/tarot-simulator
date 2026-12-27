@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Send, Square, Bot, User, Settings2, Maximize2, Copy, Sparkles, AlertTriangle, ChevronsRight, Globe, Loader2, Wrench, Undo2 } from 'lucide-react';
 import type { CreativeProject, AiChatMessage } from '@/types/creative';
+import type { LiveTableSnapshot, ReadingRecord } from '@/types/tarot';
+import { bookDisplayTitle, type BookShelfBundle } from '@/lib/bookshelf';
+import { buildWorkspaceIndex, isReadToolName, type ReadToolContext } from '@/lib/agentReadTools';
 import { callChatCompletion, callChatWithAutoContinue, isLengthFinishReason } from '@/lib/llmClient';
 import { buildContinuationPrompt, clampAutoContinueRounds, mergeContinuationText } from '@/lib/continuation';
 import { makeId } from '@/lib/random';
@@ -58,18 +61,21 @@ function mergeLines(existing: string, incoming: string[]): string {
   return [...oldLines, ...added].join('\n');
 }
 
-function buildSystemPrompt(project: CreativeProject, includeContext: boolean, toolsEnabled = false): string {
+function buildSystemPrompt(project: CreativeProject, includeContext: boolean, toolsEnabled = false, indexText = ''): string {
   const base = `你是一位资深长篇小说创作编辑与策划搭档，正在和用户进行「AI 直接对话」。
 工作准则：
 1. 语言直接、具体、可执行，不堆空泛套话，不吹捧用户；发现设定矛盾要直说并给出换法。
 2. 用户拥有最终审美与拍板权，你可以给出 2 个方向的对比，但不要替用户强行决定主题。
 3. 当用户要大纲铁律 / 边界线 / 世界铁律时，请尽量用清晰的编号列表每行一条输出短句规则，方便用户一键写入定稿面板；长方案可用 Markdown 标题与小节组织。
-4. 当前所有面板里的「定稿」内容只有用户点采纳/写入后才会生效，你在对话中给出的是提案。${
+4. 纯对话给出的方案默认只是提案；若开启了「工具操作」权限，你明确调用写入工具会直接改动工作台（用户可一键撤销），未调用写入工具就不要声称已经改过设定。${
     project.creativeStage === 'premise'
       ? '5. 当前作品处于开题前期准备阶段：用户会做多轮探索与准备，鼓励多给候选方向、对比优劣并列出待验证问题；除非用户明确要求，不要把主角/反派/分卷一次全锁死，也不要催促用户立刻进入分卷。'
       : ''
   }`;
   if (!includeContext) return base + (toolsEnabled ? AGENT_TOOLS_PROMPT : '');
+  if (toolsEnabled) {
+    return `${base}\n\n${indexText || '（目录索引生成中，可用 get_workspace_index 工具获取）'}${AGENT_TOOLS_PROMPT}`;
+  }
 
   const parts: string[] = [];
   parts.push(`【当前作品】《${project.bookTitle || '未命名作品'}》`);
@@ -95,9 +101,20 @@ interface Props {
   project: CreativeProject;
   onUpdateProject: (updater: (prev: CreativeProject) => CreativeProject) => void;
   onWorkspaceCommand?: (cmd: AgentWorkspaceCommand) => void;
+  bookShelf?: BookShelfBundle;
+  records?: ReadingRecord[];
+  getLiveTable?: () => LiveTableSnapshot | null;
 }
 
-export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorkspaceCommand }) => {
+/** 存入聊天记录与界面的工具卡片只保留预览摘要，完整读取原文只在当轮工具循环发给模型，避免占用后续上下文与 localStorage */
+function compactToolRuns(runs: ToolRunLog[]): ToolRunLog[] {
+  return runs.map((r) => ({
+    ...r,
+    result: r.result.length > 480 ? `${r.result.slice(0, 480)}\n…（预览已折叠；完整内容已提供给模型用于本轮分析）` : r.result,
+  }));
+}
+
+export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorkspaceCommand, bookShelf, records = [], getLiveTable }) => {
   const { open, closeChat, preset } = useChatSidebar();
   const { settings, apiKey, openSettings, updateSettings } = useApiSettings();
   const [streamingText, setStreamingText] = useState('');
@@ -131,6 +148,26 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
 
   const messages = project.aiChat || [];
   const isLocalEndpoint = /localhost|127\.0\.0.1/.test(settings.baseUrl);
+
+  const makeReadCtx = (proj: CreativeProject): ReadToolContext => {
+    let shelfBooks: ReadToolContext['shelfBooks'] = [];
+    if (bookShelf) {
+      try {
+        const state = bookShelf.exportShelfData();
+        shelfBooks = state.books.map((b) => ({
+          id: b.id,
+          title: bookDisplayTitle(b),
+          project: b.id === bookShelf.activeBookId ? proj : b.project,
+          updatedAt: b.updatedAt,
+          active: b.id === bookShelf.activeBookId,
+        }));
+      } catch {
+        shelfBooks = [];
+      }
+    }
+    if (!shelfBooks.length) shelfBooks = [{ id: 'current', title: proj.bookTitle || '未命名作品', project: proj, active: true }];
+    return { shelfBooks, records, table: getLiveTable ? getLiveTable() : null };
+  };
 
   const notify = (msg: string) => {
     setNotice(msg);
@@ -235,14 +272,14 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
         if (controller.signal.aborted) throw new Error('已手动停止本次生成。');
       }
 
-      const sysPrompt = buildSystemPrompt(projectRef.current, includeContext, toolsEnabled) + (extraWebBlock ? `\n\n${extraWebBlock}` : '');
+      const sysPrompt = buildSystemPrompt(projectRef.current, includeContext, toolsEnabled, toolsEnabled ? buildWorkspaceIndex(projectRef.current, makeReadCtx(projectRef.current)) : '') + (extraWebBlock ? `\n\n${extraWebBlock}` : '');
       let apiHistory = historySource.slice(-20).map((m) => ({ role: m.role, content: m.content }));
       let currentPrompt = promptText.trim();
       let truncated = false;
       let autoRoundsTotal = 0;
 
-      // Agent 循环：模型可多次发出工具调用，执行后自动回传结果，最多执行 3 轮工具批次
-      for (let round = 0; round < 4; round++) {
+      // Agent 循环：模型可多次发出工具调用，执行后自动回传结果，最多执行 6 轮工具批次
+      for (let round = 0; round < 7; round++) {
         setToolStatusText(round > 0 ? 'AI 正在根据工具执行结果整理回复…' : '');
         const res = await callChatWithAutoContinue({
           settings,
@@ -266,27 +303,27 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
         if (parsed.cleanText) turnNarrative = turnNarrative ? `${turnNarrative}\n\n${parsed.cleanText}` : parsed.cleanText;
 
         if (parsed.calls.length === 0) break;
-        if (round >= 3) {
-          turnNarrative = `${turnNarrative}\n\n*（本轮工具自动执行已达 3 轮上限，剩余调用未自动执行，可再发指令让我继续）*`;
+        if (round >= 6) {
+          turnNarrative = `${turnNarrative}\n\n*（本轮工具自动执行已达 6 轮上限，剩余调用未自动执行，可再发一句「继续」让我接着处理）*`;
           break;
         }
 
         // 记录首次工具执行前的快照（一键撤销本轮全部 AI 改动）
-        if (!turnUndoSaved) {
+        if (!turnUndoSaved && parsed.calls.some((c) => !isReadToolName(c.name))) {
           try { setUndoSnapshot(JSON.parse(JSON.stringify(projectRef.current)) as CreativeProject); } catch { /* ignore */ }
           turnUndoSaved = true;
         }
 
-        const exec = executeProjectTools(projectRef.current, parsed.calls);
+        const exec = executeProjectTools(projectRef.current, parsed.calls, makeReadCtx(projectRef.current));
         projectRef.current = exec.nextProject;
         onUpdateProject(() => exec.nextProject);
         for (const cmd of exec.workspaceCmds) {
           if (onWorkspaceCommand) onWorkspaceCommand(cmd);
         }
         turnLogs.push(...exec.logs);
-        setLiveToolRuns([...turnLogs]);
-        setToolStatusText('已执行工作台工具，AI 正在读取执行结果继续处理…');
-        upsertTurnMessage({ toolRuns: [...turnLogs] });
+        setLiveToolRuns(compactToolRuns(turnLogs));
+        setToolStatusText(exec.logs.some((l) => l.kind === 'read') ? '已取回所需资料，AI 正在阅读并继续处理…' : '已执行工作台工具，AI 正在读取执行结果继续处理…');
+        upsertTurnMessage({ toolRuns: compactToolRuns(turnLogs) });
 
         apiHistory = [...apiHistory, { role: 'assistant', content: res.text }];
         currentPrompt = buildToolFeedbackPrompt(exec.logs);
@@ -297,7 +334,7 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
         role: 'assistant',
         content: turnNarrative || '（已完成工作台操作，详见上方工具执行记录）',
         createdAt: new Date().toISOString(),
-        ...(turnLogs.length ? { toolRuns: turnLogs } : {}),
+        ...(turnLogs.length ? { toolRuns: compactToolRuns(turnLogs) } : {}),
         ...(truncated ? { truncated: true } : {}),
       };
       onUpdateProject((prev) => {
@@ -307,7 +344,8 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
           : { ...prev, aiChat: [...list, finalMsg].slice(-50) };
       });
       if (turnLogs.length > 0) {
-        notify(`AI 已直接执行 ${turnLogs.length} 项工作台工具；如不满意可点顶栏「撤销AI改动」一键还原`);
+        const hasW = turnLogs.some((l) => l.kind !== 'read');
+        notify(hasW ? `AI 已执行 ${turnLogs.length} 项工具操作；如改动不满意可点顶栏「撤销AI改动」一键还原` : `AI 已按需查阅 ${turnLogs.length} 次工作台资料并整理回答（未改动你的设定）`);
       } else if (truncated) {
         notify(autoRoundsTotal > 0
           ? `已自动续写 ${autoRoundsTotal} 轮仍未写完（已保留全部内容），可手动点「继续写」继续`
@@ -324,7 +362,7 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
         const aMsg: AiChatMessage = {
           id: turnMsgId, role: 'assistant', content: mergedText || '（已执行部分工作台操作）',
           interrupted: manualStop ? true : undefined, createdAt: new Date().toISOString(),
-          ...(turnLogs.length ? { toolRuns: turnLogs } : {}),
+          ...(turnLogs.length ? { toolRuns: compactToolRuns(turnLogs) } : {}),
         };
         onUpdateProject((prev) => {
           const list = prev.aiChat || [];
@@ -397,7 +435,7 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
         settings,
         apiKey,
         prompt: buildContinuationPrompt(target.content),
-        systemPrompt: buildSystemPrompt(project, includeContext),
+        systemPrompt: buildSystemPrompt(project, includeContext, toolsEnabled, toolsEnabled ? buildWorkspaceIndex(project, makeReadCtx(project)) : ''),
         history,
         signal: controller.signal,
         onToken: (acc) => setStreamingText(acc),
@@ -480,7 +518,9 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
       {runs.map((r, i) => (
         <div key={`${r.name}-${i}`} className={`rounded-lg border px-2.5 py-1.5 text-[11px] leading-relaxed ${r.ok ? 'border-[#3d7a5a]/45 bg-[#14332b]/70 text-[#b4f0cf]' : 'border-[#d96d5f]/45 bg-[#3a1b17]/40 text-[#ffb4a8]'}`}>
           <div className="flex items-center gap-1.5 font-semibold">
-            <Wrench size={11} className="shrink-0" /> {r.ok ? '已执行工具' : '工具未成功'}：{r.summary}
+            <Wrench size={11} className="shrink-0" />
+            <span className="rounded bg-white/10 px-1 py-0.5 text-[9px] font-normal text-[#d8ccb2]">{r.kind === 'read' ? '只读查阅' : '工作台操作'}</span>
+            {r.ok ? '' : '未成功：'}{r.summary}
           </div>
           <div className="mt-0.5 break-words text-[10px] text-[#c8d8cf]">{r.result}</div>
         </div>
@@ -488,13 +528,16 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
     </div>
   );
 
-  const contextBadges = useMemo(() => [
-    project.premiseSummary.trim() ? '立项骨架' : '',
-    project.volumeOutline.trim() ? '本卷走法' : '',
-    project.ironRules.trim() ? '大纲铁律' : '',
-    project.spoilerLines.trim() ? '边界线' : '',
-    (project.worldOverview.trim() || project.worldTaboos.trim()) ? '世界观' : '',
-  ].filter(Boolean), [project]);
+  const contextBadges = useMemo(() => {
+    if (toolsEnabled) return ['全模块目录索引', 'AI 按需工具读取正文（含其他书/牌桌/历史/牌库）'];
+    return [
+      project.premiseSummary.trim() ? '立项骨架' : '',
+      project.volumeOutline.trim() ? '本卷走法' : '',
+      project.ironRules.trim() ? '大纲铁律' : '',
+      project.spoilerLines.trim() ? '边界线' : '',
+      (project.worldOverview.trim() || project.worldTaboos.trim()) ? '世界观' : '',
+    ].filter(Boolean);
+  }, [project, toolsEnabled]);
 
   const QUICK_PROMPTS = [
     { label: '提炼大纲铁律', text: '请根据当前立项骨架、人设缺陷、世界观与边界线，提炼 3～5 条「最少而硬」的大纲铁律。要求每条具体、客观可核对、写正文绝不能违背，用编号列表每行一条输出，不要写解释段落。' },
@@ -536,9 +579,9 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div className="flex flex-wrap items-center gap-3">
-              <label className="flex cursor-pointer items-center gap-1.5 text-[#bfece2]">
-                <input type="checkbox" checked={includeContext} onChange={(e) => setIncludeContext(e.target.checked)} className="accent-[#8fd3c8]" />
-                携带本书上下文
+              <label className="flex cursor-pointer items-center gap-1.5 text-[#bfece2]" title={toolsEnabled ? '开启工具操作时只预载全模块目录索引（区块 key 与字数规模），AI 按需用工具读取正文；关闭工具操作则回退预载核心定稿全文' : '工具操作已关闭：将预载本书核心定稿与摘要全文'}>
+                <input type="checkbox" aria-label="携带本书上下文" checked={includeContext} onChange={(e) => setIncludeContext(e.target.checked)} className="accent-[#8fd3c8]" />
+                {toolsEnabled ? '携带索引目录' : '携带本书上下文'}
               </label>
               <label className="flex cursor-pointer items-center gap-1 text-[#f0d38d]">
                 <input type="checkbox" aria-label="侧边栏快速开关流式" checked={settings.streamEnabled !== false} onChange={(e) => updateSettings({ streamEnabled: e.target.checked })} className="accent-[#d4af61]" />
