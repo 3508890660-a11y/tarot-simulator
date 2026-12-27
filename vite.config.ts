@@ -1,0 +1,48 @@
+import path from "path"
+import react from "@vitejs/plugin-react"
+import { defineConfig, type Plugin } from "vite"
+import { inspectAttr } from 'kimi-plugin-inspect-react'
+// @ts-expect-error 纯 Node mjs 共享代理模块（无 ts 声明，开发服运行时直接加载）
+import { handleWebSearchApi, handleMcpProxyApi } from "./scripts/web-search-core.mjs"
+
+// 开发模式下提供 /api/web-search 与 /api/mcp-proxy 本地代理，避免浏览器跨域拦截
+function webSearchProxyPlugin(): Plugin {
+  return {
+    name: "astral-web-search-proxy",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const isSearch = req.url && req.url.startsWith("/api/web-search")
+        const isMcp = req.url && req.url.startsWith("/api/mcp-proxy")
+        if (isSearch || isMcp) {
+          const fn = isMcp ? handleMcpProxyApi : handleWebSearchApi
+          Promise.resolve(fn(req, res)).catch((err: unknown) => {
+            if (!res.headersSent) {
+              res.statusCode = 500
+              res.setHeader("Content-Type", "application/json; charset=utf-8")
+            }
+            res.end(JSON.stringify({ ok: false, error: (err as Error)?.message || String(err) }))
+          })
+          return
+        }
+        next()
+      })
+    },
+  }
+}
+
+// https://vite.dev/config/
+export default defineConfig(({ command }) => ({
+  base: './',
+  plugins: [
+    ...(command === 'serve' ? [inspectAttr(), webSearchProxyPlugin()] : []),
+    react(),
+  ],
+  server: {
+    port: 3000,
+  },
+  resolve: {
+    alias: {
+      "@": path.resolve(__dirname, "./src"),
+    },
+  },
+}))

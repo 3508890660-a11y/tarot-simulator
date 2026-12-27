@@ -1,0 +1,328 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 170 27% 9%;
+    --foreground: 42 36% 90%;
+    --card: 168 24% 12%;
+    --card-foreground: 42 36% 90%;
+    --popover: 168 26% 11%;
+    --popover-foreground: 42 36% 90%;
+    --primary: 40 58% 62%;
+    --primary-foreground: 170 35% 9%;
+    --secondary: 166 20% 17%;
+    --secondary-foreground: 42 36% 90%;
+    --muted: 166 18% 16%;
+    --muted-foreground: 42 16% 69%;
+    --accent: 40 34% 24%;
+    --accent-foreground: 42 54% 82%;
+    --destructive: 5 52% 44%;
+    --destructive-foreground: 42 40% 94%;
+    --border: 41 30% 30%;
+    --input: 41 26% 26%;
+    --ring: 40 58% 62%;
+    --radius: 0.65rem;
+  }
+
+  html {
+    background-color: hsl(var(--background));
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+    min-height: 100dvh;
+  }
+
+  button, input, textarea, select {
+    font-family: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid #d9b368;
+    outline-offset: 3px;
+  }
+
+  ::selection {
+    background: rgba(217, 179, 104, 0.3);
+  }
+}
+
+.font-display {
+  font-family: "Palatino Linotype", "Book Antiqua", "Cormorant Garamond", Georgia, "Noto Serif SC", "Songti SC", serif;
+}
+
+.sans-ui {
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+}
+
+.velvet-table {
+  background-color: #102220;
+  background-image:
+    radial-gradient(ellipse at 50% 42%, rgba(42, 86, 76, 0.46) 0%, rgba(20, 45, 41, 0.18) 52%, rgba(7, 18, 17, 0.7) 100%),
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.012) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.012) 0 1px, transparent 1px 4px);
+  box-shadow: inset 0 0 90px rgba(0, 0, 0, 0.65);
+}
+
+.gold-frame {
+  border: 1px solid rgba(209, 170, 94, 0.34);
+  box-shadow: 0 0 0 4px rgba(209, 170, 94, 0.04), inset 0 0 0 1px rgba(209, 170, 94, 0.08);
+}
+
+.tarot-card {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 5 / 8;
+  perspective: 1200px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.22s ease-out;
+}
+
+.tarot-flip-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.5s cubic-bezier(0.22, 0.68, 0.24, 1);
+}
+
+.tarot-flip-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.tarot-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.tarot-front {
+  transform: rotateY(180deg);
+}
+
+.tarot-interactive:hover {
+  transform: translateY(-4px);
+}
+
+.tarot-interactive:hover .tarot-back,
+.tarot-interactive:focus-visible .tarot-back {
+  box-shadow: 0 0 0 2px rgba(224, 190, 108, 0.75), 0 14px 30px rgba(0, 0, 0, 0.55), 0 0 24px rgba(217, 179, 104, 0.25);
+}
+
+.tarot-interactive:active {
+  transform: translateY(-1px) scale(0.985);
+}
+
+.tarot-highlight .tarot-back {
+  box-shadow: 0 0 0 2px rgba(224, 190, 108, 0.9), 0 0 34px rgba(224, 190, 108, 0.42);
+}
+
+.fan-slot {
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  z-index: var(--fan-z, 1);
+  transition: transform 0.22s ease-out, opacity 0.2s ease-out;
+  will-change: transform;
+}
+
+.fan-slot:hover, .fan-slot:focus-within {
+  z-index: 60;
+}
+
+@keyframes shuffle-left {
+  0%, 100% { transform: translate(0, 0) rotate(-4deg); }
+  35% { transform: translate(-54px, -12px) rotate(-12deg); }
+  65% { transform: translate(16px, -6px) rotate(5deg); }
+}
+
+@keyframes shuffle-right {
+  0%, 100% { transform: translate(0, 0) rotate(4deg); }
+  35% { transform: translate(54px, 10px) rotate(12deg); }
+  65% { transform: translate(-14px, 4px) rotate(-5deg); }
+}
+
+.shuffle-left { animation: shuffle-left 0.72s ease-in-out infinite; }
+.shuffle-right { animation: shuffle-right 0.72s ease-in-out infinite 0.12s; }
+
+@keyframes slow-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.astrolabe-spin {
+  animation: slow-spin 90s linear infinite;
+}
+
+@keyframes float-gentle {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+
+.deck-float { animation: float-gentle 4.5s ease-in-out infinite; }
+
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.fade-up { animation: fade-up 0.26s ease-out both; }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: #0f1d1b; }
+::-webkit-scrollbar-thumb { background: #3b534c; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #5b756c; }
+
+input[type="range"] {
+  accent-color: #d4af61;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .astrolabe-spin, .deck-float, .shuffle-left, .shuffle-right, .fade-up {
+    animation: none !important;
+  }
+  .tarot-flip-inner, .tarot-card, .fan-slot {
+    transition-duration: 0.01ms !important;
+  }
+  .candle-glow,
+  .tarot-interactive .tarot-flip-inner.is-flipped .tarot-front,
+  .tarot-interactive .tarot-flip-inner.is-flipped .tarot-front::after {
+    animation: none !important;
+  }
+}
+
+/* —— 牌面质感：满版插画上的压边文字、烫金角标与翻牌流光 —— */
+.tarot-scrim-top {
+  height: 22%;
+  background: linear-gradient(to bottom, rgba(8, 10, 10, 0.62) 0%, rgba(8, 10, 10, 0) 100%);
+}
+
+.tarot-scrim-bottom {
+  height: 36%;
+  background: linear-gradient(to top, rgba(8, 10, 10, 0.94) 0%, rgba(8, 10, 10, 0.74) 42%, rgba(8, 10, 10, 0) 100%);
+}
+
+.tarot-name {
+  color: #f8efd9;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+.tarot-en {
+  color: #dcc48f;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+.tarot-cartouche {
+  color: #f3d892;
+  background: rgba(10, 16, 15, 0.72);
+  border: 1px solid rgba(212, 175, 97, 0.55);
+  border-radius: 3px;
+}
+
+/* 矢量牌面底色偏亮：改用羊皮纸色压边与深色字，避免黑边压住画面 */
+.tarot-front-vector {
+  background-color: #f2e7d0;
+}
+
+.tarot-front-vector .tarot-scrim-top {
+  background: linear-gradient(to bottom, rgba(242, 231, 208, 0.8) 0%, rgba(242, 231, 208, 0) 100%);
+}
+
+.tarot-front-vector .tarot-scrim-bottom {
+  background: linear-gradient(to top, rgba(242, 231, 208, 0.97) 0%, rgba(242, 231, 208, 0.86) 46%, rgba(242, 231, 208, 0) 100%);
+}
+
+.tarot-front-vector .tarot-name {
+  color: #2b241d;
+  text-shadow: none;
+}
+
+.tarot-front-vector .tarot-en {
+  color: #6b5a42;
+  text-shadow: none;
+}
+
+.tarot-front-vector .tarot-cartouche {
+  color: #2b241d;
+  background: rgba(242, 231, 208, 0.85);
+  border-color: rgba(143, 113, 52, 0.6);
+}
+
+.tarot-front::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(115deg, transparent 34%, rgba(255, 238, 196, 0.34) 50%, transparent 66%);
+  transform: translateX(-130%);
+}
+
+.tarot-interactive .tarot-flip-inner.is-flipped .tarot-front::after {
+  animation: tarot-sheen 0.95s ease-out 0.22s both;
+}
+
+/* 翻开瞬间的金色光晕 */
+.tarot-interactive .tarot-flip-inner.is-flipped .tarot-front {
+  animation: reveal-bloom 1.1s ease-out 0.2s;
+}
+
+@keyframes reveal-bloom {
+  0% { box-shadow: 0 0 0 0 rgba(240, 200, 110, 0); }
+  35% { box-shadow: 0 0 34px 6px rgba(240, 200, 110, 0.5); }
+  100% { box-shadow: 0 0 0 0 rgba(240, 200, 110, 0); }
+}
+
+@keyframes tarot-sheen {
+  from { transform: translateX(-130%); }
+  to { transform: translateX(130%); }
+}
+
+/* —— 牌桌烛光 —— */
+.candle-glow {
+  background:
+    radial-gradient(38% 46% at 10% 6%, rgba(255, 190, 96, 0.2) 0%, rgba(255, 170, 70, 0.06) 55%, transparent 100%),
+    radial-gradient(36% 44% at 92% 94%, rgba(255, 176, 84, 0.16) 0%, rgba(255, 170, 70, 0.05) 55%, transparent 100%),
+    radial-gradient(62% 58% at 50% 44%, rgba(70, 138, 120, 0.2) 0%, transparent 72%);
+  animation: candle-flicker 6s ease-in-out infinite;
+}
+
+@keyframes candle-flicker {
+  0%, 100% { opacity: 0.86; }
+  28% { opacity: 1; }
+  52% { opacity: 0.78; }
+  74% { opacity: 0.95; }
+}
+
+/* —— 牌阵布局增强：落牌动效与下一顺位呼吸提示 —— */
+@keyframes deal-land {
+  from { opacity: 0; transform: translateY(-16px) scale(1.05); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.deal-in {
+  animation: deal-land 0.26s ease-out both;
+}
+
+@keyframes slot-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(212, 175, 97, 0.28), 0 0 18px rgba(212, 175, 97, 0.12); }
+  50% { box-shadow: 0 0 0 4px rgba(212, 175, 97, 0.08), 0 0 26px rgba(212, 175, 97, 0.26); }
+}
+
+.slot-next {
+  animation: slot-breathe 2.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .deal-in, .slot-next {
+    animation: none !important;
+  }
+}
