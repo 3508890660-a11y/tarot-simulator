@@ -7,6 +7,10 @@
 
 各版本详细变更请查看根目录 **[CHANGELOG.md](./CHANGELOG.md)**。
 
+- **GitHub 仓库**：https://github.com/3508890660-a11y/tarot-simulator
+- **一键启动发布包下载**：前往 [Releases · v0.12.1](https://github.com/3508890660-a11y/tarot-simulator/releases/tag/v0.12.1) 下载 `astral-tarot-v0.12.1.zip`
+- **宣传视频**：[astral-tarot-promo-v0.12.1.mp4](https://github.com/3508890660-a11y/tarot-simulator/releases/download/v0.12.1/astral-tarot-promo-v0.12.1.mp4)（53 秒 1080p，实机演示 + 原创配乐）
+
 ---
 
 ## 一、快速开始
