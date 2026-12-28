@@ -19,6 +19,7 @@ import { useArtMode } from './ArtMode';
 import { CreationJournalPanel } from './CreationJournalPanel';
 import { TarotCard } from './TarotCard';
 import { SpreadBoard } from './SpreadBoard';
+import { MIN_BOARD_ZOOM, MAX_BOARD_ZOOM, clampBoardZoom, computeFitZoom } from '@/lib/boardZoom';
 import { SpreadMiniDiagram } from './SpreadGeometry';
 import { SpreadPickerModal } from './SpreadPickerModal';
 import { Astrolabe } from './Astrolabe';
@@ -150,6 +151,10 @@ export const ReadingTable: React.FC<Props> = ({
   const [fanWidth, setFanWidth] = useState(600);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pngExporting, setPngExporting] = useState(false);
+  const [boardZoom, setBoardZoom] = useLocalStorage<number>('astral-board-zoom', 100);
+  const safeZoom = clampBoardZoom(boardZoom);
+  const boardInnerRef = useRef<HTMLDivElement>(null);
+  const boardWrapRef = useRef<HTMLDivElement>(null);
   const { resolve } = useArtMode();
   const fanWrapRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<number | null>(null);
@@ -164,6 +169,13 @@ export const ReadingTable: React.FC<Props> = ({
     if (noticeTimer.current) window.clearTimeout(noticeTimer.current);
     noticeTimer.current = window.setTimeout(() => setNotice(''), 2800);
   }, []);
+
+  const handleFitBoard = useCallback(() => {
+    const naturalH = boardInnerRef.current ? boardInnerRef.current.getBoundingClientRect().height / (safeZoom / 100) : 680;
+    const next = computeFitZoom(spread.positions.length, boardWrapRef.current?.clientWidth || window.innerWidth, naturalH, window.innerHeight);
+    setBoardZoom(next);
+    showNotice(`已按牌阵大小与屏幕调整为 ${next}% 缩放`);
+  }, [safeZoom, spread.positions.length, setBoardZoom, showNotice]);
 
   useEffect(() => {
     return () => {
@@ -954,19 +966,32 @@ export const ReadingTable: React.FC<Props> = ({
             </div>
           ) : (
             <div className="relative z-10 space-y-4">
-              <SpreadBoard
-                spread={spread}
-                cards={drawn}
-                phase={phase === 'idle' ? 'idle' : 'drawing'}
-                onDrawAt={drawAtPosition}
-                onFlip={flipCard}
-                onInspect={inspectPosition}
-                onRedraw={redrawPosition}
-                canRedraw={remainingDeck.length > 0}
-                optionA={optionA}
-                optionB={optionB}
-                optionC={optionC}
-              />
+              <div ref={boardWrapRef} className="space-y-2" data-board-zoom-wrap="true">
+                <div className="flex flex-wrap items-center justify-end gap-2 text-[11px] text-[#d8ccb2]">
+                  <span className="mr-auto hidden text-[10px] text-[#bfb399] sm:inline">牌布视图（缩放不影响抽牌与导出）</span>
+                  <button type="button" aria-label="缩小牌布" onClick={() => setBoardZoom(clampBoardZoom(safeZoom - 5))} className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[#d1aa5e]/30 text-[#e8cf91] hover:bg-[#d4af61]/15">−</button>
+                  <input type="range" min={MIN_BOARD_ZOOM} max={MAX_BOARD_ZOOM} step={5} value={safeZoom} aria-label="牌布缩放比例" onChange={(e) => setBoardZoom(clampBoardZoom(Number(e.target.value)))} className="h-1.5 w-24 cursor-pointer accent-[#d4af61] sm:w-32" />
+                  <button type="button" aria-label="放大牌布" onClick={() => setBoardZoom(clampBoardZoom(safeZoom + 5))} className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[#d1aa5e]/30 text-[#e8cf91] hover:bg-[#d4af61]/15">＋</button>
+                  <span data-board-zoom-label="true" className="w-11 text-center font-mono text-[#f0d38d]">{safeZoom}%</span>
+                  <button type="button" aria-label="牌布适应屏幕" onClick={handleFitBoard} className="cursor-pointer rounded-md border border-[#8fd3c8]/35 px-2 py-1 text-[#bfece2] hover:bg-[#8fd3c8]/10">适应屏幕</button>
+                  <button type="button" aria-label="重置牌布为100%" onClick={() => setBoardZoom(100)} className="cursor-pointer rounded-md border border-white/15 px-2 py-1 text-[#d8ccb2] hover:bg-white/5">100%</button>
+                </div>
+                <div ref={boardInnerRef} data-board-zoom={safeZoom} style={{ zoom: safeZoom / 100 } as React.CSSProperties}>
+                  <SpreadBoard
+                    spread={spread}
+                    cards={drawn}
+                    phase={phase === 'idle' ? 'idle' : 'drawing'}
+                    onDrawAt={drawAtPosition}
+                    onFlip={flipCard}
+                    onInspect={inspectPosition}
+                    onRedraw={redrawPosition}
+                    canRedraw={remainingDeck.length > 0}
+                    optionA={optionA}
+                    optionB={optionB}
+                    optionC={optionC}
+                  />
+                </div>
+              </div>
 
               {phase === 'idle' && (
                 <div className="flex flex-col items-center gap-3 border-t border-[#d4af61]/15 pt-5 text-center sm:flex-row sm:justify-center sm:text-left">

@@ -415,3 +415,69 @@ test('多聊天线程：旧对话归入默认线程、新建/切换/重命名/�
   assert.equal(afterDel.aiChat[0].content, '新线程的第一条');
   assert.equal(deleteChatThread(afterDel, afterDel.activeChatThreadId).chatThreads.length, 1, '最后一个线程不可删除');
 });
+
+import { clampBoardZoom, computeFitZoom, MIN_BOARD_ZOOM, MAX_BOARD_ZOOM } from '../src/lib/boardZoom';
+import {
+  extractSearchQuery, formatWebSearchToolResult, selectWebSearchBatch,
+  buildWebSearchDisabledLogs, isWebSearchToolCall,
+} from '../src/lib/agentWebSearch';
+import { partitionToolCalls } from '../src/lib/toolPermissions';
+
+test('boardZoom：牌布缩放夹取与适应屏幕推荐值', () => {
+  assert.equal(clampBoardZoom(10), MIN_BOARD_ZOOM);
+  assert.equal(clampBoardZoom(200), MAX_BOARD_ZOOM);
+  assert.equal(clampBoardZoom(105), 105);
+  assert.equal(clampBoardZoom(Number.NaN), 100);
+
+  const zodiac = computeFitZoom(13, 1200, 980, 900);
+  assert.ok(zodiac < 100 && zodiac >= MIN_BOARD_ZOOM, `13 张大牌阵应缩小推荐，实得 ${zodiac}`);
+  assert.equal(zodiac % 5, 0, '适应缩放按 5% 取整');
+
+  const smallWide = computeFitZoom(3, 1200, 320, 900);
+  assert.equal(smallWide, 100, '小牌阵宽屏高度适中不缩小');
+
+  const narrow = computeFitZoom(6, 400, 600, 800);
+  const wide = computeFitZoom(6, 1400, 600, 800);
+  assert.ok(narrow < wide, '窄屏应比宽屏推荐更小缩放');
+  assert.equal(computeFitZoom(13, 200, 5000, 300), MIN_BOARD_ZOOM, '极小空间下限不低于 55%');
+});
+
+test('agentWebSearch：查询提取、结果格式化、限额挑选与开关拦截', () => {
+  assert.equal(isWebSearchToolCall('web_search'), true);
+  assert.equal(isWebSearchToolCall('webSearch'), true);
+  assert.equal(isWebSearchToolCall('read_project_sections'), false);
+  assert.equal(extractSearchQuery({ query: '  竞赛   保送\n政策  ' }), '竞赛 保送 政策');
+  assert.equal(extractSearchQuery({ q: '关键词B' }), '关键词B');
+  assert.equal(extractSearchQuery(undefined), '');
+
+  const formatted = formatWebSearchToolResult('保送政策', {
+    engineUsed: 'Tavily Search API',
+    results: [
+      { title: '政策文件A', url: 'https://example.test/a', snippet: ' 省一等奖  保送细则 ' + '长'.repeat(600), source: 'tavily' },
+      { title: '政策文件B', url: 'https://example.test/b', snippet: '综合排名要求', source: 'tavily' },
+    ],
+  }, 5);
+  assert.ok(formatted.includes('政策文件A') && formatted.includes('https://example.test/a') && formatted.includes('保送细则'));
+  assert.ok(formatted.includes('不要整段照抄网页'));
+  assert.ok(formatted.length < 1000, '超长摘要截断到 480 字');
+  const emptyFmt = formatWebSearchToolResult('空词', { engineUsed: '内置', results: [] });
+  assert.ok(emptyFmt.includes('未检索到可用结果') && emptyFmt.includes('不要编造来源'));
+
+  const calls = [1, 2, 3].map((i) => ({ name: 'web_search', args: { query: `q${i}` } }));
+  const half = selectWebSearchBatch(calls, 3);
+  assert.equal(half.toRun.length, 1);
+  assert.equal(half.skippedCount, 2);
+  const batchCap = selectWebSearchBatch(calls, 0);
+  assert.equal(batchCap.toRun.length, 2);
+  assert.equal(batchCap.skippedCount, 1);
+  assert.equal(selectWebSearchBatch(calls, 4).toRun.length, 0);
+
+  const disabled = buildWebSearchDisabledLogs(calls);
+  assert.equal(disabled.length, 3);
+  assert.ok(disabled.every((d) => !d.ok && d.kind === 'read' && d.summary.includes('开关未开启')));
+
+  const part = partitionToolCalls([{ name: 'web_search', args: { query: 'x' } }, { name: 'update_project_section', args: { key: 'ironRules', text: 'y' } }]);
+  assert.equal(part.readCalls.length, 1);
+  assert.equal(part.readCalls[0].name, 'web_search');
+  assert.equal(part.writeCalls.length, 1, 'web_search 归只读通道，写工具仍走写通道');
+});

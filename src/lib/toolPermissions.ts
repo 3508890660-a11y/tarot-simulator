@@ -1,6 +1,7 @@
 import type { CreativeProject } from '@/types/creative';
 import { executeProjectTools, type ToolCallSpec, type ToolRunLog } from './agentTools';
 import { isReadToolName } from './agentReadTools';
+import { isWebSearchToolCall } from './agentWebSearch';
 import { SECTION_LABELS, diffSnapshotKeys, extractSnapshotPayload, type SnapshotSectionKey } from './versions';
 
 export type ToolPermissionMode = 'readonly' | 'confirm' | 'auto';
@@ -34,7 +35,8 @@ export function partitionToolCalls(calls: ToolCallSpec[]): { readCalls: ToolCall
   const readCalls: ToolCallSpec[] = [];
   const writeCalls: ToolCallSpec[] = [];
   for (const c of calls) {
-    if (isReadToolName(c.name)) readCalls.push(c);
+    // web_search 属于联网只读查询，不修改工作台，归入只读通道（实际是否联网由侧边栏独立开关与异步执行器把关）
+    if (isReadToolName(c.name) || isWebSearchToolCall(c.name)) readCalls.push(c);
     else writeCalls.push(c);
   }
   return { readCalls, writeCalls };

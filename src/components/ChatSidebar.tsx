@@ -18,6 +18,7 @@ import { AGENT_TOOLS_PROMPT, restoreToolUndoSnapshot, parseToolCalls, stripIncom
 import { SECTION_LABELS, diffSnapshotKeys, extractSnapshotPayload, type SnapshotSectionKey } from '@/lib/versions';
 import { createChatThread, switchChatThread, renameChatThread, deleteChatThread, activeChatThreadInfo } from '@/lib/chatThreads';
 import { PERMISSION_MODE_OPTIONS, isToolPermissionMode, initialPermissionModeFromLegacy, permissionModePrompt, partitionToolCalls, buildBlockedWriteLogs, buildUserRejectedLogs, buildDryRunPreview, type ToolPermissionMode, type DryRunPreview } from '@/lib/toolPermissions';
+import { AGENT_WEB_SEARCH_PROMPT, isWebSearchToolCall, extractSearchQuery, runWebSearchQuery, selectWebSearchBatch, buildWebSearchDisabledLogs, buildWebSearchSkippedLog } from '@/lib/agentWebSearch';
 
 type ApplyKey =
   | 'ironAppend' | 'ironReplace'
@@ -64,7 +65,8 @@ function mergeLines(existing: string, incoming: string[]): string {
   return [...oldLines, ...added].join('\n');
 }
 
-function buildSystemPrompt(project: CreativeProject, includeContext: boolean, toolsEnabled = false, indexText = '', permissionMode: ToolPermissionMode = 'auto'): string {
+function buildSystemPrompt(project: CreativeProject, includeContext: boolean, toolsEnabled = false, indexText = '', permissionMode: ToolPermissionMode = 'auto', aiWebSearchTool = false): string {
+  const wsPrompt = aiWebSearchTool ? AGENT_WEB_SEARCH_PROMPT : '';
   const base = `你是一位资深长篇小说创作编辑与策划搭档，正在和用户进行「AI 直接对话」。
 工作准则：
 1. 语言直接、具体、可执行，不堆空泛套话，不吹捧用户；发现设定矛盾要直说并给出换法。
@@ -75,9 +77,9 @@ function buildSystemPrompt(project: CreativeProject, includeContext: boolean, to
       ? '5. 当前作品处于开题前期准备阶段：用户会做多轮探索与准备，鼓励多给候选方向、对比优劣并列出待验证问题；除非用户明确要求，不要把主角/反派/分卷一次全锁死，也不要催促用户立刻进入分卷。'
       : ''
   }`;
-  if (!includeContext) return base + (toolsEnabled ? AGENT_TOOLS_PROMPT + permissionModePrompt(permissionMode) : '');
+  if (!includeContext) return base + (toolsEnabled ? AGENT_TOOLS_PROMPT + permissionModePrompt(permissionMode) + wsPrompt : '');
   if (toolsEnabled) {
-    return `${base}\n\n${indexText || '（目录索引生成中，可用 get_workspace_index 工具获取）'}${AGENT_TOOLS_PROMPT}${permissionModePrompt(permissionMode)}`;
+    return `${base}\n\n${indexText || '（目录索引生成中，可用 get_workspace_index 工具获取）'}${AGENT_TOOLS_PROMPT}${permissionModePrompt(permissionMode)}${wsPrompt}`;
   }
 
   const parts: string[] = [];
@@ -97,7 +99,7 @@ function buildSystemPrompt(project: CreativeProject, includeContext: boolean, to
     ? '当前世界观模式为「现实/类现实」（七维 id 映射：origin=核心动力与稀缺资源，power=组织与权力结构，geography=空间与场景地图，daily=日常节律与群体文化，crack=现实矛盾与压力源，faith=价值观与心理禁忌，coreWorld=核心张力）'
     : '当前世界观模式为「架空幻想」（七维 id：origin=力量本源，power=权力制度，geography=地理资源，daily=日常民俗，crack=冲突裂缝，faith=信仰代价，coreWorld=核心张力）';
   parts.push(`【世界观维度映射】${wModeLine}`);
-  return `${base}\n\n以下是该作品目前已锁定的上下文（你的建议不得与之硬冲突，若用户明确要求改铁律，请提醒这会改动锁定骨架）：\n\n${parts.join('\n\n')}${toolsEnabled ? AGENT_TOOLS_PROMPT + permissionModePrompt(permissionMode) : ''}`;
+  return `${base}\n\n以下是该作品目前已锁定的上下文（你的建议不得与之硬冲突，若用户明确要求改铁律，请提醒这会改动锁定骨架）：\n\n${parts.join('\n\n')}${toolsEnabled ? AGENT_TOOLS_PROMPT + permissionModePrompt(permissionMode) + wsPrompt : ''}`;
 }
 
 interface Props {
@@ -145,6 +147,9 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
   );
   const permissionModeRef = useRef<ToolPermissionMode>(permissionMode);
   useEffect(() => { permissionModeRef.current = permissionMode; }, [permissionMode]);
+  const [aiWebSearchTool, setAiWebSearchTool] = useLocalStorage<boolean>('astral-chat-ai-websearch-tool', false);
+  const aiWebSearchToolRef = useRef(aiWebSearchTool);
+  useEffect(() => { aiWebSearchToolRef.current = aiWebSearchTool; }, [aiWebSearchTool]);
   // 三档权限下都启用只读工具与索引目录；写工具在各档位循环内按规则拦截或请求确认
   const toolsEnabled = true;
   const [pendingToolConfirm, setPendingToolConfirm] = useState<DryRunPreview | null>(null);
@@ -340,11 +345,12 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
         if (controller.signal.aborted) throw new Error('已手动停止本次生成。');
       }
 
-      const sysPrompt = buildSystemPrompt(projectRef.current, includeContext, toolsEnabled, buildWorkspaceIndex(projectRef.current, makeReadCtx(projectRef.current)), permissionModeRef.current) + (extraWebBlock ? `\n\n${extraWebBlock}` : '');
+      const sysPrompt = buildSystemPrompt(projectRef.current, includeContext, toolsEnabled, buildWorkspaceIndex(projectRef.current, makeReadCtx(projectRef.current)), permissionModeRef.current, aiWebSearchToolRef.current) + (extraWebBlock ? `\n\n${extraWebBlock}` : '');
       let apiHistory = historySource.slice(-20).map((m) => ({ role: m.role, content: m.content }));
       let currentPrompt = promptText.trim();
       let truncated = false;
       let autoRoundsTotal = 0;
+      let webSearchCountTotal = 0;
 
       // Agent 循环：模型可多次发出工具调用，执行后自动回传结果，最多执行 6 轮工具批次
       for (let round = 0; round < 7; round++) {
@@ -378,13 +384,38 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
 
         const batchLogs: ToolRunLog[] = [];
         const { readCalls, writeCalls } = partitionToolCalls(parsed.calls);
+        const syncReadCalls = readCalls.filter((c) => !isWebSearchToolCall(c.name));
+        const webCalls = readCalls.filter((c) => isWebSearchToolCall(c.name));
 
-        // 1. 只读查询工具在三档权限下都直接执行
-        if (readCalls.length > 0) {
-          const rExec = executeProjectTools(projectRef.current, readCalls, makeReadCtx(projectRef.current));
+        // 1. 同步只读查询工具在三档权限下都直接执行（web_search 异步走下方分支，不进 executeProjectTools）
+        if (syncReadCalls.length > 0) {
+          const rExec = executeProjectTools(projectRef.current, syncReadCalls, makeReadCtx(projectRef.current));
           projectRef.current = rExec.nextProject;
           onUpdateProject(() => rExec.nextProject);
           batchLogs.push(...rExec.logs);
+        }
+
+        // 1b. AI 自主联网搜索：受独立开关（默认关）与单批/单轮限额保护，复用现有搜索配置
+        if (webCalls.length > 0) {
+          if (!aiWebSearchToolRef.current) {
+            batchLogs.push(...buildWebSearchDisabledLogs(webCalls));
+          } else {
+            const { toRun, skippedCount } = selectWebSearchBatch(webCalls, webSearchCountTotal);
+            if (toRun.length > 0) setToolStatusText(`正在联网检索 ${toRun.length} 个关键词（复用当前搜索配置）…`);
+            for (const wc of toRun) {
+              const q = extractSearchQuery(wc.args);
+              try {
+                const log = await runWebSearchQuery(q, wc.args?.maxResults, controller.signal);
+                batchLogs.push(log);
+              } catch (err) {
+                if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+                const msg = err instanceof Error ? err.message : String(err);
+                batchLogs.push({ name: 'web_search', ok: false, kind: 'read', summary: '联网检索失败', result: `${msg}（可在侧边栏「联网搜索设置」检查引擎 / MCP / API 配置或切内置搜索）` });
+              }
+              webSearchCountTotal += 1;
+            }
+            if (skippedCount > 0) batchLogs.push(buildWebSearchSkippedLog(skippedCount));
+          }
         }
 
         // 2. 写入与跳转工具按「仅读取 / 写前问我 / 完全自主」分档处理
@@ -545,7 +576,7 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
         settings,
         apiKey,
         prompt: buildContinuationPrompt(target.content),
-        systemPrompt: buildSystemPrompt(project, includeContext, toolsEnabled, buildWorkspaceIndex(project, makeReadCtx(project)), permissionModeRef.current),
+        systemPrompt: buildSystemPrompt(project, includeContext, toolsEnabled, buildWorkspaceIndex(project, makeReadCtx(project)), permissionModeRef.current, aiWebSearchToolRef.current),
         history,
         signal: controller.signal,
         onToken: (acc) => setStreamingText(acc),
@@ -643,7 +674,7 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
 
   const modeBadge = permissionMode === 'readonly' ? '权限：仅读取' : permissionMode === 'confirm' ? '权限：写前问我' : '权限：完全自主';
   const contextBadges = useMemo(() => {
-    if (toolsEnabled) return [modeBadge, '全模块目录索引', 'AI 按需工具读取正文（含其他书/牌桌/历史/牌库）'];
+    if (toolsEnabled) return [modeBadge, '全模块目录索引', 'AI 按需工具读取正文（含其他书/牌桌/历史/牌库）', ...(aiWebSearchTool ? ['AI 可自主联网搜索'] : [])];
     return [
       project.premiseSummary.trim() ? '立项骨架' : '',
       project.volumeOutline.trim() ? '本卷走法' : '',
@@ -651,7 +682,7 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
       project.spoilerLines.trim() ? '边界线' : '',
       (project.worldOverview.trim() || project.worldTaboos.trim()) ? '世界观' : '',
     ].filter(Boolean);
-  }, [project, toolsEnabled, modeBadge]);
+  }, [project, toolsEnabled, modeBadge, aiWebSearchTool]);
 
   const QUICK_PROMPTS = [
     { label: '提炼大纲铁律', text: '请根据当前立项骨架、人设缺陷、世界观与边界线，提炼 3～5 条「最少而硬」的大纲铁律。要求每条具体、客观可核对、写正文绝不能违背，用编号列表每行一条输出，不要写解释段落。' },
@@ -704,6 +735,10 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
               <label className="flex cursor-pointer items-center gap-1 text-[#bfece2]" title={`触到单次输出上限时自动接着写（默认关闭；每次最多 ${clampAutoContinueRounds(settings.autoContinueRounds)} 轮，可在 API 设置调整轮数）`}>
                 <input type="checkbox" aria-label="侧边栏快速开关自动续写" checked={settings.autoContinue === true} onChange={(e) => updateSettings({ autoContinue: e.target.checked })} className="accent-[#d4af61]" />
                 自动续写
+              </label>
+              <label className="flex cursor-pointer items-center gap-1 text-[#8fd3c8]" title="开启后 AI 可在对话中主动调用 web_search 工具联网查资料（复用地球图标里的搜索引擎/MCP/Tavily 设置）。默认关闭防额外消耗搜索额度；单轮最多 4 次查询保护">
+                <input type="checkbox" aria-label="开启 AI 自主联网搜索工具" checked={aiWebSearchTool} onChange={(e) => setAiWebSearchTool(e.target.checked)} className="accent-[#8fd3c8]" />
+                AI 自主联网
               </label>
               <label className="flex items-center gap-1 text-[#f2d892]" title={PERMISSION_MODE_OPTIONS.find((o) => o.value === permissionMode)?.hint || ''}>
                 <ShieldCheck size={12} className="shrink-0" />
