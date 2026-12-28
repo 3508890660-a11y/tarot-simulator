@@ -45,7 +45,11 @@ const MobileShell: React.FC = () => {
     notice(`已载入牌阵「${r.spreadId}」到手机牌桌`);
   }, [notice]);
 
-  const isHttpPage = typeof window !== 'undefined' && /^https?:$/.test(window.location.protocol);
+  // Capacitor 原生壳内 WebView 本地源也是 https://localhost，但不应显示跳去根路径的「电脑版」链接
+  const isNativeApp = typeof window !== 'undefined' && Boolean(
+    (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.(),
+  );
+  const isHttpPage = typeof window !== 'undefined' && /^https?:$/.test(window.location.protocol) && !isNativeApp;
 
   return (
     <div className="min-h-screen bg-[#081613] text-[#e8e2cf]">

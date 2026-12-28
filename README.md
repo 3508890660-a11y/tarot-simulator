@@ -79,7 +79,9 @@ npm run test:e2e:mobile  # 单独跑手机端五模块 + 手机/电脑双向同�
   npm run cap:sync       # 先 build:mobile 再 npx cap sync android 同步进原生工程
   ```
 - 若从源码自行生成原生目录：首次需 `npx cap add android`，然后执行 `npm run cap:sync`。
-- 编译 APK 的前置环境（参考 `android/variables.gradle`）：**JDK 21**（兼容 17~23）、**Android SDK Platform 35**（compileSdk/targetSdk = 35，minSdk = 23）与对应 Build Tools。配好后在 `android/` 目录执行 `./gradlew assembleDebug`（Windows 用 `gradlew.bat assembleDebug`）即可得到 `app/build/outputs/apk/debug/app-debug.apk`。
+- 编译 APK 的前置环境（参考 `android/variables.gradle`）：**JDK 21**（兼容 17~23）、**Android SDK Platform 35**（compileSdk/targetSdk = 35，minSdk = 23）与 **Build Tools 35.0.0**。配好后在 `android/` 目录执行 `./gradlew assembleDebug`（Windows 用 `gradlew.bat assembleDebug`）即可得到 `app/build/outputs/apk/debug/app-debug.apk`（debug 签名仅供测试安装）。
+- **`npm run cap:sync` 自动配置自修复**：首次生成 `android/` 目录后执行 `npm run cap:sync`，会自动调用 `scripts/fix-android-sdk-literals.mjs` 规范 `compileSdk 35` 与 `buildToolsVersion "35.0.0"` 字面量、清理冗余 `projectDir` 自赋值并优先使用 `https://dl.google.com/dl/android/maven2/` 仓库地址，使构建与环境检查器都能稳定识别。
+- **低负载编译建议（防卡顿）**：不建议在跑模拟器的同时做 Gradle 编译。内存吃紧时可用 `GRADLE_OPTS="-Dorg.gradle.workers.max=2 -Xmx2048m -Dorg.gradle.parallel=false"` 限并发编译。真机安装只需把 `app-debug.apk` 传到安卓手机安装即可（最省事、对电脑零负担）。
 - 原生壳内局域网互同步已配置 `android:usesCleartextTraffic="true"` 与 Capacitor `allowMixedContent: true`，请在「互通」页填电脑的 `http://局域网IP:端口` 地址；若电脑连不上，请检查 Windows 防火墙是否放行该端口的专用网络入站。
 
 ---

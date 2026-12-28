@@ -20,7 +20,7 @@
     "test:e2e:zoom-ws": "node scripts/e2e-zoom-websearch.mjs",
     "test:e2e:custom": "node scripts/e2e-custom-review.mjs",
     "build:mobile": "vite build --config vite.mobile.config.ts",
-    "cap:sync": "npm run build:mobile && cap sync android",
+    "cap:sync": "npm run build:mobile && cap sync android && node scripts/fix-android-sdk-literals.mjs",
     "test:e2e:mobile": "node scripts/e2e-mobile-sync.mjs"
   },
   "dependencies": {

@@ -9,7 +9,7 @@
 - **双向安全机制**：电脑推给手机、手机推给电脑走两个独立信箱，绝不会互相悄悄覆盖。手机拉取覆盖前会自动存「同步前安全快照」（互通页可一键回滚）；电脑接收覆盖前会自动把现有每本书存成「历史版本快照」。
 - **同步数据存放位置**：同步桥信箱文件保存在发布包文件夹下的 `sync-data/` 目录中（纯本地，不上传外网）。删除该目录只会清空待接收的同步信箱，不影响浏览器里已保存的书架和占卜记录。
 - **离线也能互传**：没有同一 Wi-Fi 时，可用「互通」页的 **导出备份 JSON / 系统分享 / 导入备份文件 / 粘贴备份 JSON 文本导入** 互传全量数据（含全部书、占卜记录、自定义牌阵与版本快照），与电脑「保存状态」里的「下载全量备份 / 从备份恢复」完全兼容。
-- **Android 原生安装包（APK）说明**：本发布包是纯前端 + 本地启动脚本形态，无需安装手机 App 即可在手机浏览器使用。若希望安装原生 APK，请下载同版本发布的 `astral-mobile-android-source-v0.21.0.zip`（Capacitor 7 完整 Android 工程源码，已预置前端资源），在装有 JDK 21 与 Android SDK Platform 35 的电脑上执行 `gradlew assembleDebug` 编译。
+- **Android 原生安装包（APK）说明**：本发布包是纯前端 + 本地启动脚本形态，无需安装手机 App 即可在手机浏览器使用。若希望安装原生 APK，可直接下载测试安装包 `astral-mobile-android-v0.21.0-debug.apk`（debug 签名，约 63MB，拷到安卓手机安装即可，仅用于测试体验），或下载 `astral-mobile-android-source-v0.21.0.zip`（Capacitor 7 完整 Android 工程源码，已预置前端资源）在装有 JDK 21 与 Android SDK Platform 35 的电脑上自行执行 `gradlew assembleDebug` 编译。
 
 ---
 
