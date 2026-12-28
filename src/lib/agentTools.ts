@@ -9,6 +9,7 @@ import { resolveWorldDimKey } from './worldDimensions';
 import { SPREADS } from '../data/spreads';
 import { isReadToolName, executeReadTool, READ_TOOLS_PROMPT, type ReadToolContext } from './agentReadTools';
 import { addChapter, switchChapter, updateChapterMeta } from './chapters';
+import { upsertCharactersBatch, deleteCharacter } from './characters';
 import type { ChapterStatus } from '@/types/creative';
 
 export interface ToolCallSpec {
@@ -166,6 +167,7 @@ const STUDIO_TAB_MAP: Record<string, string> = {
   style: 'style', 风格规则库: 'style', 风格规则: 'style', 文风规则: 'style',
   draft: 'draft', 改稿: 'draft', 初稿: 'draft', 初稿改稿: 'draft', 初稿与改稿: 'draft',
   chapters: 'chapters', 章节: 'chapters', 章节列表: 'chapters', 章节表: 'chapters',
+  characters: 'characters', 角色: 'characters', 角色卡: 'characters', 角色档案: 'characters', 人物: 'characters', 人物卡: 'characters', 群像: 'characters',
 };
 const PAGE_TAB_MAP: Record<string, AgentWorkspaceCommand['tab']> = {
   table: 'table', 牌桌: 'table', 占卜牌桌: 'table', 塔罗牌桌: 'table',
@@ -280,6 +282,33 @@ export function executeProjectTools(
           next.rules = [...next.rules, { id: localId(), text, count: Number(a.count) || 1, enabled: a.enabled !== false }];
           logs.push({ name, ok: true, summary: '新增文风规则', result: `已添加文风规则「${text}」（默认带入模板 B）` });
         }
+      } else if (name === 'upsert_character') {
+        const rawList = Array.isArray(a.characters) ? a.characters : [a];
+        const cleanList = rawList.filter((x) => x && typeof x === 'object').map((x) => ({ ...(x as Record<string, unknown>) }));
+        const { project: nextProj, created, updated } = upsertCharactersBatch(next, cleanList as never);
+        next = nextProj;
+        if (a.setAsPov === true) {
+          const firstName = (cleanList[0]?.name ? String(cleanList[0].name) : '').trim();
+          if (firstName) next.povCharacter = firstName;
+        }
+        const ok = created.length > 0 || updated.length > 0;
+        logs.push({
+          name, ok,
+          summary: ok ? `角色卡新建 ${created.length} / 更新 ${updated.length}` : '无有效角色字段',
+          result: ok
+            ? `已写入角色档案卡（模板 A/B/C 会自动带入并启用秘密防剧透约束）。新建：${created.join('、') || '无'}；更新合并：${updated.join('、') || '无'}。${a.setAsPov === true && next.povCharacter ? `已把视角人物设为「${next.povCharacter}」。` : ''}当前共 ${next.characters.length} 张角色卡。`
+            : '请提供角色 name（姓名）或至少一项 desire/wound/flaw/voice/secret 等角色内容字段。',
+        });
+      } else if (name === 'delete_character') {
+        const id = String(a.id || '').trim();
+        const nm = String(a.name || '').trim();
+        const target = (next.characters || []).find((c) => (id && c.id === id) || (nm && c.name.trim() === nm));
+        if (!target) {
+          logs.push({ name, ok: false, summary: '未找到该角色卡', result: `未找到角色「${nm || id}」（现有：${(next.characters || []).map((c) => c.name).join('、') || '空'}）` });
+          continue;
+        }
+        next = deleteCharacter(next, target.id);
+        logs.push({ name, ok: true, summary: `删除角色卡「${target.name}」`, result: `已删除角色卡「${target.name}」，剩余 ${next.characters.length} 张角色卡` });
       } else if (name === 'set_chapter') {
         const rawAction = String(a.action || '').toLowerCase();
         const wantCreate = a.create === true || rawAction === 'create' || rawAction === 'new' || rawAction === '新建';
@@ -404,7 +433,9 @@ export const AGENT_TOOLS_PROMPT = `
 6. add_style_rule — 添加文风规则。args: {"text": "规则文本", "enabled": true}。
 7. set_creative_stage — 切换创作阶段。args: {"stage": "premise|volume|chapter", "openTable": true}。
 8. set_chapter — 章节列表管理（切换/新建/修改章节任务与状态，切换时自动保存原章草稿并载入目标章草稿）。args: {"num": "章号如 3", "create": false（传 true 强制新建下一章）, "task": "本章任务", "title": "可选章名", "status": "可选 outline|drafting|revising|finalized 或中文状态"}。查看有哪些章节用只读工具 read_project_sections 读 sections: ["chapters"]。
-9. navigate — 跳转界面。args: {"target": "table|studio|library|history", "studioTab": "可选子页 locks|world|ledger|draws|style|chapters|draft（chapters=章节列表）", "spreadId": "可选牌阵id如 premise/qicheng/worldbuilding/ensemble/rival/single/three", "mode": "可选 creation|fortune"}。
+9. navigate — 跳转界面。args: {"target": "table|studio|library|history", "studioTab": "可选子页 locks|world|ledger|draws|style|characters|chapters|draft（characters=角色档案，chapters=章节列表）", "spreadId": "可选牌阵id如 premise/qicheng/worldbuilding/ensemble/rival/single/three", "mode": "可选 creation|fortune"}。
+10. upsert_character — 新建或按姓名/id 合并更新角色档案卡（支持批量建群像）。args: {"characters": [{"name":"姓名","roleType":"主角|核心配角|反派|对手|群像配角","desire":"表面欲望","wound":"心结缺失","flaw":"核心缺陷/防御错位","voice":"口癖腔调","secret":"秘密与底牌(自动防剧透)","relation":"与主角关系","arc":"当前弧光刻度","appearance":"外形记忆点"}], "setAsPov": false}。也可不包 characters 直接传单个角色的字段对象；更新时只传想改的字段即可（merge 合并不清空其他字段），同名角色会合并到已有卡。
+11. delete_character — 删除指定角色卡。args: {"name": "姓名"} 或 {"id": "角色卡id"}。
 
 工具使用规则：
 - 用户明确要求「写进/填入/添加到工作台某处」「帮我改某字段」「切到某阶段」「打开某页面」时才调用工具；纯讨论、头脑风暴、写建议方案时**不要**调用工具，把建议留在对话里让用户审阅。
@@ -417,7 +448,7 @@ const TOOL_UNDO_KEYS: (keyof CreativeProject)[] = [
   'volumeGoal', 'volumeOutline', 'volumeUnit', 'povCharacter', 'personaFlaw', 'ironRules', 'spoilerLines',
   'worldOverview', 'worldTaboos', 'worldGlossary', 'worldMode', 'referenceNotes', 'chapterNum', 'chapterTask',
   'knownInfo', 'unknownInfo', 'prevChapterEnd', 'bannedWords', 'worldNotes', 'infoLocks', 'clueTracks',
-  'draftNotes', 'rules', 'creativeStage', 'avoidTropes', 'draftInitial', 'draftEdited', 'draftAiReport', 'lastAiOutput', 'chapters', 'activeChapterId',
+  'draftNotes', 'rules', 'creativeStage', 'avoidTropes', 'draftInitial', 'draftEdited', 'draftAiReport', 'lastAiOutput', 'chapters', 'activeChapterId', 'characters',
 ];
 
 /** 撤销时只还原工具可修改的工作台字段，保留当前最新对话记录与抽牌等其他状态 */

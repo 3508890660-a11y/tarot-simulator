@@ -48,6 +48,26 @@ export interface DrawArchiveItem {
   stage: CreativeStage;
   label: string;
   cards: DrawnCard[];
+  aiReading?: string; // 该次抽牌当时的 AI 原型/深度解析（自动从同 session 记录同步或手动补录）
+  aiReadingAt?: string;
+  note?: string; // 作者对这组抽牌的拍板备注
+}
+
+export type CharacterRoleType = '主角' | '核心配角' | '反派' | '对手' | '群像配角';
+
+export interface CharacterCard {
+  id: string;
+  name: string; // 姓名或代号
+  roleType: CharacterRoleType; // 角色定位
+  appearance: string; // 外形与辨识度记忆点
+  desire: string; // 表面欲望：他想要什么
+  wound: string; // 心结/内在缺失：内心缺什么
+  flaw: string; // 核心缺陷与防御错位：怎样在关键时刻把好事办坏
+  voice: string; // 口癖与说话腔调：一句典型台词或语言习惯
+  secret: string; // 秘密与底牌：注入提示词时附防剧透约束，严禁未到期说破
+  relation: string; // 与主角/视角人物的关系与张力
+  arc: string; // 当前弧光阶段/本卷变化刻度
+  updatedAt: string;
 }
 
 export interface ClueTrack {
@@ -100,6 +120,7 @@ export interface CreativeProject {
   volumeUnit: string;
   povCharacter: string;
   personaFlaw: string;
+  characters: CharacterCard[]; // 多角色档案卡（主角/反派/对手/群像配角）
   ironRules: string; // 锁定大纲铁律，每行一条
   spoilerLines: string; // 边界线文本，每行一条
   bannedWords: string; // 禁用词（逗号、顿号或换行分隔）
@@ -156,6 +177,7 @@ export const DEFAULT_CREATIVE_PROJECT: CreativeProject = {
   volumeUnit: '第二卷',
   povCharacter: '',
   personaFlaw: '',
+  characters: [],
   ironRules: '',
   spoilerLines: '',
   bannedWords: DEFAULT_BANNED_WORDS,

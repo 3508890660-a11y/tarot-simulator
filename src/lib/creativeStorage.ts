@@ -2,6 +2,7 @@ import type { CreativeProject } from '@/types/creative';
 import { DEFAULT_CREATIVE_PROJECT } from '@/types/creative';
 import { inferWorldMode } from './worldDimensions';
 import { reconcileChapters, CHAPTER_STATUS_META } from './chapters';
+import { sanitizeCharacterCard } from './characters';
 
 /** 对 localStorage、IndexedDB 或导入 JSON 做字段兜底合并，防止缺失字段/类型不符导致页面崩溃 */
 export function mergeCreativeProject(raw: unknown): CreativeProject {
@@ -16,6 +17,7 @@ export function mergeCreativeProject(raw: unknown): CreativeProject {
     volumeUnit: str('volumeUnit', '第二卷'),
     povCharacter: str('povCharacter'),
     personaFlaw: str('personaFlaw'),
+    characters: Array.isArray(r.characters) ? r.characters.map(sanitizeCharacterCard).filter((c): c is NonNullable<typeof c> => c !== null) : [],
     ironRules: str('ironRules'),
     spoilerLines: str('spoilerLines'),
     bannedWords: str('bannedWords', DEFAULT_CREATIVE_PROJECT.bannedWords),
@@ -124,6 +126,8 @@ export function mergeCreativeProject(raw: unknown): CreativeProject {
             stage: (['premise', 'volume', 'chapter'].includes(o.stage as string) ? o.stage : 'premise') as CreativeProject['drawArchive'][number]['stage'],
             label: typeof o.label === 'string' ? o.label : '',
             cards: o.cards as CreativeProject['drawArchive'][number]['cards'],
+            ...(typeof o.aiReading === 'string' && o.aiReading.trim() ? { aiReading: o.aiReading, ...(typeof o.aiReadingAt === 'string' ? { aiReadingAt: o.aiReadingAt } : {}) } : {}),
+            ...(typeof o.note === 'string' && o.note.trim() ? { note: o.note } : {}),
           };
         })
       : [],

@@ -4,7 +4,7 @@ import { diffLines, diffStats, type DiffLine } from './diff';
 import { makeId } from './random';
 
 export const SNAPSHOT_SECTIONS = [
-  'premiseSummary', 'premiseNotes', 'seedIdea', 'avoidTropes', 'genreTags',
+  'premiseSummary', 'premiseNotes', 'seedIdea', 'avoidTropes', 'genreTags', 'characters',
   'volumeUnit', 'volumeGoal', 'volumeOutline',
   'ironRules', 'spoilerLines', 'bannedWords', 'infoLocks', 'rules', 'clueTracks',
   'worldOverview', 'worldMode', 'worldNotes', 'worldTaboos', 'worldGlossary',
@@ -21,6 +21,7 @@ export const SECTION_LABELS: Record<SnapshotSectionKey, string> = {
   seedIdea: '点子种子',
   avoidTropes: '避坑套路',
   genreTags: '题材标签',
+  characters: '角色档案卡',
   volumeUnit: '当前卷名',
   volumeGoal: '本卷目标',
   volumeOutline: '分卷定稿走法',

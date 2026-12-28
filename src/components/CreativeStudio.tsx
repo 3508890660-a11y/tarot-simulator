@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ShieldCheck, BookOpenCheck, SlidersHorizontal, FilePenLine, Plus, Trash2, Copy, Download, Upload, Sparkles, ArrowRight, Check, Layers, Globe, History, ListOrdered } from 'lucide-react';
+import { ShieldCheck, BookOpenCheck, SlidersHorizontal, FilePenLine, Plus, Trash2, Copy, Download, Upload, Sparkles, ArrowRight, Check, Layers, Globe, History, ListOrdered, Users } from 'lucide-react';
 import type { CreativeProject, CreativeStage, ClueStatus, LockKind, DrawArchiveItem } from '@/types/creative';
 import type { SpreadId } from '@/types/tarot';
 import { getSpread } from '@/data/spreads';
@@ -22,10 +22,13 @@ import type { BookShelfBundle } from '@/lib/bookshelf';
 import { VersionHistoryModal } from './VersionHistoryModal';
 import { ChapterBoard, ActiveChapterBar } from './ChapterBoard';
 import { switchChapter, addChapter, updateChapterMeta, deleteChapter, moveChapter } from '@/lib/chapters';
+import { addCharacter, updateCharacter, deleteCharacter as removeCharacter, duplicateCharacter } from '@/lib/characters';
+import { CharacterRoster, type NewCharacterDraft } from './CharacterRoster';
+import { MarkdownLite } from './MarkdownLite';
 import type { ChapterEntry } from '@/types/creative';
 import type { BookVersionSnapshot, SnapshotReason } from '@/lib/versions';
 
-export type StudioTab = 'locks' | 'world' | 'ledger' | 'draws' | 'style' | 'chapters' | 'draft';
+export type StudioTab = 'locks' | 'world' | 'characters' | 'ledger' | 'draws' | 'style' | 'chapters' | 'draft';
 
 interface Props {
   project: CreativeProject;
@@ -63,6 +66,7 @@ async function copyText(text: string): Promise<void> {
 export const CreativeStudio: React.FC<Props> = ({ project, onUpdate, onReplaceProject, onGoDraw, tabRequest, bookShelf, onOpenDrawOnTable, versions = [], onCreateVersionSnapshot, onRestoreVersionSnapshot, onTogglePinVersion, onDeleteVersion, onRenameVersion }) => {
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [visibleDraws, setVisibleDraws] = useState(12);
+  const [editingArchiveAiId, setEditingArchiveAiId] = useState<string | null>(null);
   const [tab, setTab] = useState<StudioTab>('locks');
   const { openChat } = useChatSidebar();
   useEffect(() => {
@@ -101,6 +105,32 @@ export const CreativeStudio: React.FC<Props> = ({ project, onUpdate, onReplacePr
   };
   const handleMoveChapter = (id: string, delta: -1 | 1) => {
     onUpdate((prev) => moveChapter(prev, id, delta));
+  };
+
+  const handleAddCharacter = (draft?: NewCharacterDraft) => {
+    const names = new Set((project.characters || []).map((c) => c.name.trim()));
+    let base = draft?.name?.trim() || '新角色';
+    if (!draft?.name) {
+      let n = (project.characters || []).length + 1;
+      while (names.has(base + n)) n++;
+      base = base + n;
+    }
+    onUpdate((prev) => addCharacter(prev, { ...(draft || {}), name: base }));
+    toast(`已新建角色卡「${base}」，填好后会自动注入模板 A/B/C`);
+  };
+  const handleDeleteCharacter = (id: string) => {
+    if (onCreateVersionSnapshot) onCreateVersionSnapshot('删除角色卡前自动备份', 'manual');
+    onUpdate((prev) => removeCharacter(prev, id));
+    toast('已删除角色卡（删除前快照已存入历史版本）');
+  };
+  const handleSeedCharacterFromPov = () => {
+    const nm = project.povCharacter.trim();
+    if (!nm) return;
+    onUpdate((prev) => addCharacter(prev, { name: nm, roleType: '主角', flaw: prev.personaFlaw }));
+    toast(`已用视角人物「${nm}」建立主角卡`);
+  };
+  const patchArchiveItem = (id: string, p: Partial<DrawArchiveItem>) => {
+    patch({ drawArchive: (project.drawArchive || []).map((x) => (x.id === id ? { ...x, ...p } : x)) });
   };
 
   const redlineKeywords = useMemo(() => extractRedlineKeywords(project), [project]);
@@ -163,6 +193,7 @@ export const CreativeStudio: React.FC<Props> = ({ project, onUpdate, onReplacePr
   const tabs: { id: StudioTab; label: string; icon: typeof ShieldCheck }[] = [
     { id: 'locks', label: '铁律与边界线', icon: ShieldCheck },
     { id: 'world', label: '世界观设定', icon: Globe },
+    { id: 'characters', label: '角色档案', icon: Users },
     { id: 'ledger', label: '伏笔账本', icon: BookOpenCheck },
     { id: 'draws', label: '抽牌档案', icon: Layers },
     { id: 'style', label: '风格规则库', icon: SlidersHorizontal },
@@ -390,6 +421,18 @@ export const CreativeStudio: React.FC<Props> = ({ project, onUpdate, onReplacePr
         );
       })()}
 
+      {tab === 'characters' && (
+        <CharacterRoster
+          project={project}
+          onAdd={handleAddCharacter}
+          onUpdate={(id, c) => onUpdate((prev) => updateCharacter(prev, id, c))}
+          onDelete={handleDeleteCharacter}
+          onDuplicate={(id) => { onUpdate((prev) => duplicateCharacter(prev, id)); toast('已复制角色卡作为新卡模板'); }}
+          onSetPov={(name) => { patch({ povCharacter: name }); toast(`视角人物已设为「${name}」，初稿模板 B 的第三人称限知将紧贴此角色`); }}
+          onSeedFromPov={handleSeedCharacterFromPov}
+        />
+      )}
+
       {tab === 'draws' && (
         <section className="gold-frame space-y-4 rounded-2xl bg-[#122422] p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -431,6 +474,46 @@ export const CreativeStudio: React.FC<Props> = ({ project, onUpdate, onReplacePr
                           {sp.positions.find((p) => p.id === d.positionId)?.name.replace(/^\d+\s*/, '') || ''}：{CARD_BY_ID.get(d.cardId)?.name || d.cardId}{d.revealed ? (d.reversed ? '（逆）' : '（正）') : '（未翻）'}
                         </span>
                       ))}
+                    </div>
+
+                    {/* 抽牌当时的 AI 解析与作者拍板备注（随本书档案持久保存） */}
+                    <div className="space-y-2 border-t border-[#d1aa5e]/10 pt-2.5" data-archive-ai-section={item.id}>
+                      {item.aiReading?.trim() && editingArchiveAiId !== item.id ? (
+                        <details className="rounded-lg border border-[#8fd3c8]/25 bg-[#091815] p-2.5 text-xs">
+                          <summary className="cursor-pointer font-semibold text-[#8fd3c8]">✦ 当时的 AI 解牌结论（{item.aiReading.trim().length} 字 · 点击展开阅读）</summary>
+                          <div className="mt-2.5 rounded-lg bg-black/20 p-3 text-[#e8e0cc]">
+                            <MarkdownLite text={item.aiReading} className="!text-xs" />
+                          </div>
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            <button type="button" onClick={async () => { await copyText(item.aiReading || ''); toast('已复制该次抽牌的 AI 解牌结论'); }} className="cursor-pointer rounded bg-[#8fd3c8]/15 px-2.5 py-1 text-[11px] text-[#bfece2] hover:bg-[#8fd3c8]/25">复制 AI 解析</button>
+                            <button type="button" onClick={() => setEditingArchiveAiId(item.id)} className="cursor-pointer rounded border border-[#d1aa5e]/30 px-2.5 py-1 text-[11px] text-[#f0d38d]">编辑解析文字</button>
+                          </div>
+                        </details>
+                      ) : editingArchiveAiId === item.id ? (
+                        <div className="space-y-1.5 rounded-lg border border-[#8fd3c8]/25 bg-black/20 p-2.5">
+                          <div className="flex items-center justify-between text-[11px] text-[#bfece2]">
+                            <span>编辑/粘贴 AI 解牌结论（自动随本局保存）</span>
+                            <button type="button" onClick={() => setEditingArchiveAiId(null)} className="cursor-pointer text-[#8fd3c8] hover:underline">完成收起</button>
+                          </div>
+                          <textarea rows={6} value={item.aiReading || ''} onChange={(e) => patchArchiveItem(item.id, { aiReading: e.target.value, aiReadingAt: new Date().toISOString() })} placeholder="粘贴或补录这组牌当时的 AI 解析结论…" className="w-full rounded-lg border border-[#d1aa5e]/25 bg-[#0b1816] px-2.5 py-2 text-xs leading-relaxed text-[#f1e7d1]" />
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#9c927c]">
+                          <span>本局还没有保存 AI 解牌结论（在牌桌用「AI 解析牌阵」生成后会自动同步到这里）。</span>
+                          <button type="button" onClick={() => setEditingArchiveAiId(item.id)} className="cursor-pointer rounded border border-[#d1aa5e]/30 px-2 py-1 text-[#f0d38d] hover:border-[#d4af61]">补录/粘贴解析</button>
+                        </div>
+                      )}
+
+                      <label className="block text-[11px] text-[#c8a55d]">本局拍板备注（这组牌最终定了什么走法 / 人设 / 边界，自动保存）
+                        <textarea
+                          rows={2}
+                          aria-label={`抽牌档案-${item.id}-拍板备注`}
+                          value={item.note || ''}
+                          onChange={(e) => patchArchiveItem(item.id, { note: e.target.value })}
+                          placeholder="如：拍板选方向 A，主角第 3 章才撞见反派；丢失的花色「星币」留给第二卷补物质代价。"
+                          className="mt-1 w-full rounded-lg border border-[#d1aa5e]/20 bg-[#0b1816] px-2.5 py-1.5 text-xs leading-relaxed text-[#f1e7d1] placeholder:text-[#6f6755]"
+                        />
+                      </label>
                     </div>
                   </div>
                 );

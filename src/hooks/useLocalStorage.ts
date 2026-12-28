@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { idbGet, initPersistentStorage, readLocalRaw, schedulePersist } from '@/lib/persistentStore';
+import { getLocalMirrorRev, idbGetWithRev, initPersistentStorage, readLocalRaw, schedulePersist } from '@/lib/persistentStore';
 
 /**
  * 用法与原生 useLocalStorage 完全一致，但底层由「localStorage 同步首屏 + IndexedDB 大容量主存储」双写支撑：
@@ -55,11 +55,18 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, Dispatch<S
       } catch { /* ignore malformed external payload */ }
     });
 
-    idbGet(key).then((raw) => {
+    idbGetWithRev(key).then(({ value: raw, rev: idbRev }) => {
       if (cancelled) return;
       if (dirtyRef.current) {
         // 水合完成前用户已产生新改动：以用户最新改动为准并落盘到 IDB
         schedulePersist(key, JSON.stringify(latestRef.current), false);
+        return;
+      }
+      const localRev = getLocalMirrorRev(key);
+      const lsRawNow = readLocalRaw(key);
+      if (raw !== null && lsRawNow !== null && localRev > idbRev) {
+        // localStorage 镜像比 IDB 更新：上次在防抖窗口内刷新/关闭导致 IDB 异步事务未提交，绝不能拿旧 IDB 覆盖新值；补写 IDB 追平
+        schedulePersist(key, lsRawNow, true);
         return;
       }
       if (raw !== null) {
@@ -67,7 +74,6 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, Dispatch<S
           const parsed = JSON.parse(raw) as T;
           latestRef.current = parsed;
           setValueState(parsed);
-          // 同步刷新 localStorage 镜像，供首屏与同步读取方使用
           schedulePersist(key, raw, true);
         } catch { /* 忽略 IDB 中损坏的 JSON */ }
       } else {

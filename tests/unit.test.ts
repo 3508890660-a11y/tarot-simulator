@@ -259,3 +259,80 @@ test('AI 权限三档：只读/写分流、仅读拦截日志、拒绝反馈与�
   assert.ok(prev.items[0].detail.includes('权限测试铁律'));
   assert.equal(proj.ironRules, '原始铁律', '预演绝不能改动传入的项目对象');
 });
+
+import { addCharacter, updateCharacter, deleteCharacter as removeCharacterCard, upsertCharactersBatch, buildCharactersPromptBlock, createCharacterCard } from '../src/lib/characters';
+import { buildPromptA, buildPromptB, buildPromptC } from '../src/lib/creativePrompts';
+import { getSpread } from '../src/data/spreads';
+
+test('角色档案卡：清洗、同名合并、批量建群像只覆盖传入字段', () => {
+  const dirty = mergeCreativeProject({ ...DEFAULT_CREATIVE_PROJECT, characters: [null, { id: '', name: '  ', desire: '' }, { name: '夏栀', roleType: '女反派', desire: '查明真相' }] });
+  assert.equal(dirty.characters.length, 1, '无名且全空的坏卡被过滤');
+  assert.equal(dirty.characters[0].roleType, '反派', '定位文本自动归一化');
+
+  const batch1 = upsertCharactersBatch(dirty, [
+    { name: '顾星河', roleType: '核心配角', desire: '保住社团活动室', wound: '怕被朋友抛下' },
+    { name: '林小满', roleType: '群像配角', desire: '考进前五十' },
+  ]);
+  assert.equal(batch1.project.characters.length, 3);
+  assert.deepEqual(batch1.created, ['顾星河', '林小满']);
+
+  // 同名只更新传入的 flaw，不清空原有 desire
+  const batch2 = upsertCharactersBatch(batch1.project, [{ name: '顾星河', flaw: '过度讲义气替人背锅' }]);
+  assert.equal(batch2.project.characters.length, 3, '同名更新不重复建卡');
+  assert.deepEqual(batch2.updated, ['顾星河']);
+  const gxh = batch2.project.characters.find((c) => c.name === '顾星河')!;
+  assert.equal(gxh.desire, '保住社团活动室', 'merge 更新保留未传入的旧字段');
+  assert.equal(gxh.flaw, '过度讲义气替人背锅');
+});
+
+test('角色提示词块与模板 A/B/C 自动注入（含秘密防剧透标记与视角标记）', () => {
+  const proj = mergeCreativeProject({
+    ...DEFAULT_CREATIVE_PROJECT,
+    povCharacter: '夏栀',
+    characters: [
+      createCharacterCard({ name: '夏栀', roleType: '主角', desire: '赢回资格', flaw: '好胜不肯求助', secret: '母亲签过字' }),
+      createCharacterCard({ name: '沈聿', roleType: '反派', desire: '掩盖事故' }),
+    ],
+  });
+  const block = buildCharactersPromptBlock(proj);
+  assert.ok(block.includes('### 夏栀（主角）【当前视角人物】'));
+  assert.ok(block.includes('秘密与底牌'));
+  assert.ok(block.includes('严禁'));
+  assert.ok(block.includes('母亲签过字'));
+  assert.ok(block.includes('### 沈聿（反派）'));
+
+  const spThree = getSpread('three');
+  const sampleCards = spThree.positions.map((p, i) => ({ positionId: p.id, cardId: i, reversed: false, revealed: true, drawOrder: i }));
+  const pa = buildPromptA(proj, spThree, sampleCards);
+  const pb = buildPromptB(proj);
+  const pc = buildPromptC(proj);
+  assert.ok(pa.includes('【多角色档案卡'));
+  assert.ok(pb.includes('【多角色档案卡') && pb.includes('母亲签过字') && pb.includes('沈聿'));
+  assert.ok(pc.includes('【角色档案卡基准') && pc.includes('OOC'));
+
+  // 无角色卡时不注入空区块
+  const emptyProj = mergeCreativeProject(DEFAULT_CREATIVE_PROJECT);
+  assert.ok(!buildPromptB(emptyProj).includes('【多角色档案卡'));
+});
+
+test('抽牌档案保留 aiReading 与拍板备注 note，纯空白字段不落库', () => {
+  const merged = mergeCreativeProject({
+    ...DEFAULT_CREATIVE_PROJECT,
+    drawArchive: [
+      { id: 'a1', sessionId: 's1', createdAt: 't', spreadId: 'three', stage: 'chapter', label: '', cards: [], aiReading: '当时 AI 的原型结论', note: '拍板走 A 线' },
+      { id: 'a2', sessionId: 's2', createdAt: 't', spreadId: 'three', stage: 'chapter', label: '', cards: [], aiReading: '   ', note: '' },
+    ],
+  });
+  assert.equal(merged.drawArchive[0].aiReading, '当时 AI 的原型结论');
+  assert.equal(merged.drawArchive[0].note, '拍板走 A 线');
+  assert.equal(merged.drawArchive[1].aiReading, undefined);
+  assert.equal(merged.drawArchive[1].note, undefined);
+
+  const pWithChars = addCharacter(mergeCreativeProject(DEFAULT_CREATIVE_PROJECT), { name: '测试人', desire: '测试' });
+  const cleaned = mergeCreativeProject(JSON.parse(JSON.stringify(pWithChars)));
+  assert.equal(cleaned.characters.length, 1);
+  assert.equal(cleaned.characters[0].name, '测试人');
+  const afterUpd = updateCharacter(cleaned, cleaned.characters[0].id, { desire: '新欲望' });
+  assert.equal(afterUpd.characters[0].desire, '新欲望');
+  assert.equal(removeCharacterCard(afterUpd, afterUpd.characters[0].id).characters.length, 0);
+});

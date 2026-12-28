@@ -223,6 +223,29 @@ export const SECTION_SPECS: SectionSpec[] = [
     ].join('\n'),
   },
   {
+    id: 'characters', label: '角色档案卡（多角色欲望/心结/口癖/秘密）',
+    aliases: ['characters', 'character', '角色', '角色卡', '角色档案', '人物', '人物卡', '多角色', '角色设定', '人物设定'],
+    nonempty: (p) => (p.characters || []).length > 0,
+    sizeHint: (p) => `${(p.characters || []).length}张卡`,
+    render: (p) => {
+      const list = p.characters || [];
+      if (!list.length) return '（还没有角色档案卡）';
+      const rows = list.map((c, i) => {
+        const fields: string[] = [];
+        if (c.desire.trim()) fields.push(`表面欲望：${c.desire.trim()}`);
+        if (c.wound.trim()) fields.push(`心结缺失：${c.wound.trim()}`);
+        if (c.flaw.trim()) fields.push(`核心缺陷/防御错位：${c.flaw.trim()}`);
+        if (c.voice.trim()) fields.push(`口癖腔调：${c.voice.trim()}`);
+        if (c.relation.trim()) fields.push(`与主角关系：${c.relation.trim()}`);
+        if (c.arc.trim()) fields.push(`当前弧光：${c.arc.trim()}`);
+        if (c.appearance.trim()) fields.push(`外形记忆点：${c.appearance.trim()}`);
+        if (c.secret.trim()) fields.push(`秘密与底牌（防剧透）：${c.secret.trim()}`);
+        return `${i + 1}. ${c.name || '未命名'} [${c.roleType}]${c.name.trim() && c.name.trim() === p.povCharacter.trim() ? ' ★当前视角人物' : ''}\n   ${fields.join('\n   ') || '（字段待填）'}`;
+      });
+      return [`共 ${list.length} 张角色档案卡（模板 A/B/C 自动注入并带秘密防剧透约束）`, ...rows].join('\n\n');
+    },
+  },
+  {
     id: 'chapters', label: '章节列表（各章进度与任务）',
     aliases: ['chapters', 'chapterList', '章节', '章节列表', '章节表', '各章进度', '分章列表'],
     nonempty: (p) => (p.chapters || []).length > 0,
@@ -283,7 +306,10 @@ export const SECTION_SPECS: SectionSpec[] = [
       if (!list.length) return '（创作抽牌档案为空）';
       return list.map((a, i) => {
         const sp = getSpread(a.spreadId);
-        return `${i + 1}. ${new Date(a.createdAt).toLocaleString('zh-CN')} · ${sp.name}（阶段：${STAGE_LABEL[a.stage] || a.stage}${a.label ? ` · ${a.label}` : ''}）：${formatCardsInline(a.spreadId, a.cards.map((c) => ({ ...c, revealed: true })))}`;
+        const extras: string[] = [];
+        if (a.note?.trim()) extras.push(`作者拍板备注：${a.note.trim()}`);
+        if (a.aiReading?.trim()) extras.push(`当时的AI解牌结论（共${a.aiReading.trim().length}字）：${a.aiReading.trim().replace(/\s+/g, ' ').slice(0, 360)}${a.aiReading.trim().length > 360 ? '…' : ''}`);
+        return `${i + 1}. ${new Date(a.createdAt).toLocaleString('zh-CN')} · ${sp.name}（阶段：${STAGE_LABEL[a.stage] || a.stage}${a.label ? ` · ${a.label}` : ''}）：${formatCardsInline(a.spreadId, a.cards.map((c) => ({ ...c, revealed: true })))}${extras.length ? '\n   ' + extras.join('\n   ') : ''}`;
       }).join('\n');
     },
   },
@@ -405,7 +431,7 @@ export function buildWorkspaceIndex(project: CreativeProject, ctx: ReadToolConte
   const stageLabel = STAGE_LABEL[project.creativeStage] || project.creativeStage;
   const lines: string[] = [
     '【全工作台按需读取索引（只有目录与规模，不含长文全文）】',
-    `当前活跃作品：《${project.bookTitle || '未命名作品'}》｜阶段：${stageLabel}｜世界模式：${project.worldMode === 'realistic' ? '现实/类现实' : '架空/幻想'}｜卷次：${project.volumeUnit}｜章号：${project.chapterNum}｜章节列表共 ${(project.chapters || []).length} 章`,
+    `当前活跃作品：《${project.bookTitle || '未命名作品'}》｜阶段：${stageLabel}｜世界模式：${project.worldMode === 'realistic' ? '现实/类现实' : '架空/幻想'}｜卷次：${project.volumeUnit}｜章号：${project.chapterNum}｜章节列表共 ${(project.chapters || []).length} 章｜角色档案卡 ${(project.characters || []).length} 张`,
     '当前作品可读区块目录（调用 read_project_sections 时把左侧英文 key 放进 sections 数组即可精准读取；也支持中文别名）：',
     formatSectionDirectory(project),
   ];

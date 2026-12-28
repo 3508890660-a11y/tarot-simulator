@@ -6,6 +6,7 @@ import { getArchetype } from '@/data/archetypes';
 import { analyzePattern, getCandidateDirections } from './creationAnalysis';
 import { DEFAULT_STYLE_RULES } from '@/data/creativePresets';
 import { getWorldDimensions } from './worldDimensions';
+import { buildCharactersPromptBlock } from './characters';
 
 const cleanPos = (s: string) => s.replace(/^\d+\s*/, '');
 
@@ -89,6 +90,9 @@ ${lockSummary(project)}
 视角角色：${project.povCharacter || '（待定）'}
 性格口癖、核心心结与缺陷：${project.personaFlaw || '（请补充核心缺陷与说话习惯）'}
 
+${buildCharactersPromptBlock(project) ? `【多角色档案卡（主角/反派/群像各自的欲望、心结、口癖与防剧透秘密）】
+${buildCharactersPromptBlock(project)}` : ''}
+
 【禁用词参考】${project.bannedWords || '（无额外指定）'}
 
 我抽了一组「${spread.name}」牌阵，依次为：
@@ -145,6 +149,8 @@ ${project.premiseSummary.trim() ? `【全书已锁定立项骨架】${project.pr
 ` : ''}${project.volumeOutline.trim() ? `【本卷已拍板走法/细纲约束】${project.volumeOutline.trim().slice(0, 1200)}
 ` : ''}${worldContextBlock(project) ? `【世界观一致性约束（自动汇总你的设定集）】
 ${worldContextBlock(project).trimEnd()}
+` : ''}${buildCharactersPromptBlock(project) ? `【多角色档案卡（严格按各卡欲望/心结/口癖写人，严禁让「秘密与底牌」提前说破）】
+${buildCharactersPromptBlock(project)}
 ` : ''}【本章任务与结果】${project.chapterTask || '（请填写一句话：本章谁做了什么动作，造成什么客观结果）'}
 【牌位与心理机制】${cardLine}
 【本章信息上限（严禁越界）】
@@ -184,7 +190,7 @@ export function buildPromptC(project: CreativeProject): string {
 1. 用 diff 思路列出我所有直改（原句→改句），归类出共性规律，不要只罗列现象；指出哪些与我下面已有的硬规则同源，哪些是新出现的方向。
 2. 按编号（B1、B2…）逐条回应我的批注清单，一条都不许漏：能直接执行的给出具体修改后文句；标记「讨论」标签或内容含「想想」「再议」、以及整段回炉的批注，先做病理诊断（给出 2～4 个可命名的病因假说并引用我原文里的具体证据，例如对仗套子、替读者验算、段末敲黑板、书评腔金句、慢镜头堆动作等），再给候选改写段落让我试读，等我拍板，不要擅自替换进正文。
 3. 指出我修改中是否暴露了新规则：区分「只出现 1 次的观察项」与「出现 2 次以上建议升为硬规则」的项；如果硬规则总数逼近 25 条，给出可以合并成一句总纲的建议。
-4. 合并校对：保留我的直改并检查有没有删段残渣（被删物件后文还在提、段落重复、批注残留）、时间线矛盾、视角穿帮（是否进了非视角角色内心）、字数声明错误和禁词残留。
+4. 合并校对：保留我的直改并检查有没有删段残渣（被删物件后文还在提、段落重复、批注残留）、时间线矛盾、视角穿帮（是否进了非视角角色内心）、角色 OOC 与口癖漂移或角色秘密提前说破（对照下方「角色档案卡基准」，若有偏差列出来但先给建议由人拍板）、字数声明错误和禁词残留。
 5. 按下面格式更新伏笔两栏账本与回收追踪（只记正文事实与角色当时的解释，不在表里评价好坏；允许某些条目归入「允许永久留白」，不强迫每条都解干净）：
 【当前伏笔两栏】
 | 异常（原文） | 主角给的处理／解释 |
@@ -199,6 +205,9 @@ ${statusRef}
 【我目前已定的文风硬规则（供判同源，不替代你对本次 diff 的独立判断）】
 ${rulesRef}
 
+${buildCharactersPromptBlock(project) ? `【角色档案卡基准（OOC、口癖与秘密防剧透对照依据）】
+${buildCharactersPromptBlock(project)}
+` : ''}
 —— 附件1：AI 初稿原文（未改动快照） ——
 ${project.draftInitial || '（在此粘贴 AI 初稿原文）'}
 

@@ -91,6 +91,50 @@ export function idbGet(key: string): Promise<string | null> {
   }));
 }
 
+const REV_KEY_PREFIX = '__rev__:';
+const REV_META_KEY = 'astral-kv-revs-v1';
+
+/** 同一 readonly 事务里原子读取值与对应 rev，避免值与版本号错配 */
+export function idbGetWithRev(key: string): Promise<{ value: string | null; rev: number }> {
+  return openDb().then((db) => new Promise<{ value: string | null; rev: number }>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    let val: unknown;
+    let revRaw: unknown;
+    store.get(key).onsuccess = (e) => { val = (e.target as IDBRequest).result; };
+    store.get(REV_KEY_PREFIX + key).onsuccess = (e) => { revRaw = (e.target as IDBRequest).result; };
+    tx.oncomplete = () => {
+      const value = typeof val === 'string' ? val : null;
+      const rev = typeof revRaw === 'string' ? Number(revRaw) || 0 : 0;
+      resolve({ value, rev });
+    };
+    tx.onerror = () => reject(tx.error || new Error('IndexedDB 读取失败'));
+    tx.onabort = () => reject(tx.error || new Error('IndexedDB 事务中止'));
+  }));
+}
+
+let revMetaCache: Record<string, number> | null = null;
+function readRevMeta(): Record<string, number> {
+  if (revMetaCache) return revMetaCache;
+  try {
+    const raw = localStorage.getItem(REV_META_KEY);
+    revMetaCache = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+  } catch {
+    revMetaCache = {};
+  }
+  return revMetaCache || {};
+}
+
+export function getLocalMirrorRev(key: string): number {
+  return readRevMeta()[key] || 0;
+}
+
+function recordLocalRev(key: string, rev: number) {
+  const meta = { ...readRevMeta(), [key]: rev };
+  revMetaCache = meta;
+  try { localStorage.setItem(REV_META_KEY, JSON.stringify(meta)); } catch { /* meta 很小，写满由主值告警覆盖 */ }
+}
+
 export function idbSet(key: string, value: string): Promise<void> {
   return idbSetMany([[key, value]]);
 }
@@ -121,6 +165,8 @@ export function idbSetMany(entries: [string, string][]): Promise<void> {
 }
 
 const pendingWrites = new Map<string, string>();
+const pendingRevs = new Map<string, number>();
+let revCounter = 0;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let flushingPromise: Promise<void> | null = null;
 let idbBroken = false;
@@ -161,6 +207,9 @@ function isLocalMirrorExact(key: string, serialized: string): boolean {
  * IndexedDB 写入做 350ms 防抖合并。
  */
 export function schedulePersist(key: string, serialized: string, immediateLocal?: boolean): void {
+  const rev = Date.now() * 1000 + (revCounter = (revCounter + 1) % 1000);
+  pendingRevs.set(key, rev);
+  recordLocalRev(key, rev);
   const syncLocal = immediateLocal ?? serialized.length < 64 * 1024;
   let localOk = true;
   if (syncLocal) {
@@ -209,6 +258,12 @@ export function flushStorageWrites(): Promise<void> {
   }
 
   const batch = Array.from(pendingWrites.entries());
+  const batchRevs = new Map<string, number>();
+  for (const [k] of batch) {
+    const r = pendingRevs.get(k) || 0;
+    batchRevs.set(k, r);
+    if (pendingRevs.get(k) === r) pendingRevs.delete(k);
+  }
   pendingWrites.clear();
   emitStatus({ pendingCount: 0 });
 
@@ -221,7 +276,9 @@ export function flushStorageWrites(): Promise<void> {
 
     if (!idbBroken) {
       try {
-        await idbSetWithTimeout(batch);
+        const idbPairs: [string, string][] = [];
+        for (const [k, v] of batch) { idbPairs.push([k, v]); idbPairs.push([REV_KEY_PREFIX + k, String(batchRevs.get(k) || 0)]); }
+        await idbSetWithTimeout(idbPairs);
         emitStatus({
           phase: 'ready',
           backend: 'indexeddb',
@@ -235,7 +292,7 @@ export function flushStorageWrites(): Promise<void> {
         idbBroken = true;
         // 把本批未落盘的数据放回队列（同键已有更新值则保留更新值），确保用户点击重试或后续自动重试能补写
         for (const [k, v] of batch) {
-          if (!pendingWrites.has(k)) pendingWrites.set(k, v);
+          if (!pendingWrites.has(k)) { pendingWrites.set(k, v); pendingRevs.set(k, batchRevs.get(k) || 0); }
         }
         const msg = err instanceof Error ? err.message : String(err);
         const allLocalOk = batch.every(([k, v]) => isLocalMirrorExact(k, v));
@@ -255,7 +312,7 @@ export function flushStorageWrites(): Promise<void> {
     // idbBroken 模式：仅补 localStorage 镜像，本批数据仍保留在队列中供 retryStorageSave 恢复后补写
     const allLocalOk = batch.every(([k, v]) => isLocalMirrorExact(k, v));
     for (const [k, v] of batch) {
-      if (!pendingWrites.has(k)) pendingWrites.set(k, v);
+      if (!pendingWrites.has(k)) { pendingWrites.set(k, v); pendingRevs.set(k, batchRevs.get(k) || 0); }
     }
     emitStatus({
       phase: allLocalOk ? 'degraded' : 'error',
@@ -305,10 +362,12 @@ export function initPersistentStorage(): void {
   } else if (navigator.storage?.persisted) {
     navigator.storage.persisted().then((granted) => emitStatus({ persisted: granted })).catch(() => { /* ignore */ });
   }
-  window.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && pendingWrites.size > 0) void flushStorageWrites();
-  });
-  window.addEventListener('pagehide', () => {
+  const syncMirrorBeforeUnload = () => {
+    for (const [k, v] of pendingWrites) tryWriteLocal(k, v);
     if (pendingWrites.size > 0) void flushStorageWrites();
+  };
+  window.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') syncMirrorBeforeUnload();
   });
+  window.addEventListener('pagehide', syncMirrorBeforeUnload);
 }

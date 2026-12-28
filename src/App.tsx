@@ -198,7 +198,7 @@ export function App() {
   }, [setTableMode]);
 
   const handleAgentWorkspaceCommand = useCallback((cmd: AgentWorkspaceCommand) => {
-    const STUDIO_TABS: StudioTab[] = ['locks', 'world', 'ledger', 'draws', 'style', 'chapters', 'draft'];
+    const STUDIO_TABS: StudioTab[] = ['locks', 'world', 'characters', 'ledger', 'draws', 'style', 'chapters', 'draft'];
     const PAGE_TABS = ['table', 'studio', 'library', 'history'];
     const STAGE_SPREAD: Record<string, SpreadId> = { premise: 'premise', volume: 'qicheng', chapter: 'single' };
     const validStage = cmd.stage && ['premise', 'volume', 'chapter'].includes(cmd.stage) ? cmd.stage : undefined;
@@ -219,14 +219,19 @@ export function App() {
   }, [setTableMode, updateProject, openStudioTab]);
 
   const archiveDraw = useCallback((item: DrawArchiveItem) => {
+    // 若同 session 的占卜记录已有 AI 解析而档案尚未带上，归档时一并继承
+    const recMatch = records.find((r) => r.id === item.sessionId && r.aiReading?.trim());
+    const enriched: DrawArchiveItem = recMatch && !item.aiReading?.trim()
+      ? { ...item, aiReading: recMatch.aiReading, aiReadingAt: recMatch.aiReadingAt || recMatch.createdAt }
+      : item;
     updateProject((prev) => {
       const list = prev.drawArchive || [];
-      const exists = list.findIndex((x) => x.sessionId === item.sessionId);
-      if (exists === 0) return { ...prev, drawArchive: [{ ...item, id: list[0].id, createdAt: list[0].createdAt }, ...list.slice(1)] };
+      const exists = list.findIndex((x) => x.sessionId === enriched.sessionId);
+      if (exists === 0) return { ...prev, drawArchive: [{ ...enriched, id: list[0].id, createdAt: list[0].createdAt, note: enriched.note ?? list[0].note }, ...list.slice(1)] };
       if (exists > 0) return prev;
-      return { ...prev, drawArchive: [item, ...list] };
+      return { ...prev, drawArchive: [enriched, ...list] };
     });
-  }, [updateProject]);
+  }, [updateProject, records]);
 
   // 占卜记录不再硬截断 50 条，完整保存在 IndexedDB 大容量存储
   const upsertRecord = useCallback((record: ReadingRecord) => {
@@ -236,7 +241,17 @@ export function App() {
         ? prev.map((r) => (r.id === record.id ? { ...record, aiReading: record.aiReading ?? r.aiReading, aiReadingAt: record.aiReading ? record.aiReadingAt : r.aiReadingAt } : r))
         : [record, ...prev];
     });
-  }, [setRecords]);
+    // 把本局 AI 解析同步写入当前书「抽牌档案」对应条目，创作模式下在工作台也能直接回看
+    if (record.aiReading && record.aiReading.trim()) {
+      const at = record.aiReadingAt || new Date().toISOString();
+      const text = record.aiReading;
+      updateProject((prev) => {
+        const list = prev.drawArchive || [];
+        if (!list.some((x) => x.sessionId === record.id)) return prev;
+        return { ...prev, drawArchive: list.map((x) => (x.sessionId === record.id && x.aiReading !== text ? { ...x, aiReading: text, aiReadingAt: at } : x)) };
+      });
+    }
+  }, [setRecords, updateProject]);
 
   const deleteRecord = useCallback((id: string) => {
     setRecords((prev) => prev.filter((r) => r.id !== id));
