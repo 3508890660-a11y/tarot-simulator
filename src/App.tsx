@@ -198,7 +198,7 @@ export function App() {
   }, [setTableMode]);
 
   const handleAgentWorkspaceCommand = useCallback((cmd: AgentWorkspaceCommand) => {
-    const STUDIO_TABS: StudioTab[] = ['locks', 'world', 'ledger', 'draws', 'style', 'draft'];
+    const STUDIO_TABS: StudioTab[] = ['locks', 'world', 'ledger', 'draws', 'style', 'chapters', 'draft'];
     const PAGE_TABS = ['table', 'studio', 'library', 'history'];
     const STAGE_SPREAD: Record<string, SpreadId> = { premise: 'premise', volume: 'qicheng', chapter: 'single' };
     const validStage = cmd.stage && ['premise', 'volume', 'chapter'].includes(cmd.stage) ? cmd.stage : undefined;

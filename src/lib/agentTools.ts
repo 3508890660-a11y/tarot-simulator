@@ -8,6 +8,8 @@ import type { CreativeProject, CreativeStage, ClueStatus, LockKind } from '../ty
 import { resolveWorldDimKey } from './worldDimensions';
 import { SPREADS } from '../data/spreads';
 import { isReadToolName, executeReadTool, READ_TOOLS_PROMPT, type ReadToolContext } from './agentReadTools';
+import { addChapter, switchChapter, updateChapterMeta } from './chapters';
+import type { ChapterStatus } from '@/types/creative';
 
 export interface ToolCallSpec {
   name: string;
@@ -163,6 +165,7 @@ const STUDIO_TAB_MAP: Record<string, string> = {
   draws: 'draws', 抽牌档案: 'draws', 档案: 'draws',
   style: 'style', 风格规则库: 'style', 风格规则: 'style', 文风规则: 'style',
   draft: 'draft', 改稿: 'draft', 初稿: 'draft', 初稿改稿: 'draft', 初稿与改稿: 'draft',
+  chapters: 'chapters', 章节: 'chapters', 章节列表: 'chapters', 章节表: 'chapters',
 };
 const PAGE_TAB_MAP: Record<string, AgentWorkspaceCommand['tab']> = {
   table: 'table', 牌桌: 'table', 占卜牌桌: 'table', 塔罗牌桌: 'table',
@@ -277,6 +280,39 @@ export function executeProjectTools(
           next.rules = [...next.rules, { id: localId(), text, count: Number(a.count) || 1, enabled: a.enabled !== false }];
           logs.push({ name, ok: true, summary: '新增文风规则', result: `已添加文风规则「${text}」（默认带入模板 B）` });
         }
+      } else if (name === 'set_chapter') {
+        const rawAction = String(a.action || '').toLowerCase();
+        const wantCreate = a.create === true || rawAction === 'create' || rawAction === 'new' || rawAction === '新建';
+        const targetNum = a.num !== undefined ? String(a.num).trim() : (a.chapterNum !== undefined ? String(a.chapterNum).trim() : '');
+        const targetId = typeof a.chapterId === 'string' ? a.chapterId : '';
+        const statusArg = a.status !== undefined ? (String(a.status) as ChapterStatus) : undefined;
+        const statusMap: Record<string, ChapterStatus> = { 大纲: 'outline', 初稿: 'drafting', 改稿中: 'revising', 已定稿: 'finalized', outline: 'outline', drafting: 'drafting', revising: 'revising', finalized: 'finalized' };
+        const cleanStatus = statusArg ? (statusMap[statusArg] || statusMap[String(a.status).trim()] || undefined) : undefined;
+
+        if (wantCreate) {
+          next = addChapter(next, { num: targetNum || undefined, title: typeof a.title === 'string' ? a.title : undefined, task: typeof a.task === 'string' ? a.task : undefined });
+          if (cleanStatus) next = updateChapterMeta(next, next.activeChapterId, { status: cleanStatus });
+          logs.push({ name, ok: true, summary: `新建第 ${next.chapterNum} 章`, result: `已新建并切换到第 ${next.chapterNum} 章${next.chapterTask ? `（任务：${next.chapterTask}）` : ''}，模板 B/C 已切换为该章上下文` });
+        } else {
+          const list = next.chapters || [];
+          const found = (targetId ? list.find((c) => c.id === targetId) : undefined) || (targetNum ? list.find((c) => String(c.num) === targetNum) : undefined);
+          if (found) {
+            next = switchChapter(next, found.id);
+            if (a.task !== undefined || a.title !== undefined || cleanStatus) {
+              next = updateChapterMeta(next, found.id, {
+                ...(a.task !== undefined ? { task: String(a.task) } : {}),
+                ...(a.title !== undefined ? { title: String(a.title) } : {}),
+                ...(cleanStatus ? { status: cleanStatus } : {}),
+              });
+            }
+            logs.push({ name, ok: true, summary: `切换至第 ${found.num} 章`, result: `当前编辑章节已切换为第 ${next.chapterNum} 章${found.title ? `《${found.title}》` : ''}，本章初稿/修改稿已载入` });
+          } else if (targetNum) {
+            next = addChapter(next, { num: targetNum, title: typeof a.title === 'string' ? a.title : undefined, task: typeof a.task === 'string' ? a.task : undefined });
+            logs.push({ name, ok: true, summary: `新建第 ${next.chapterNum} 章`, result: `列表中原本没有第 ${targetNum} 章，已新建该章并设为当前编辑章` });
+          } else {
+            logs.push({ name, ok: false, summary: '未找到目标章节', result: `请传入章节号 num（如 3）或 chapterId（当前已有：${list.map((c) => `第${c.num}章(id=${c.id})`).join('、')}），或传 create:true 新建` });
+          }
+        }
       } else if (name === 'set_creative_stage') {
         const rawStage = String(a.stage || '').toLowerCase();
         const map: Record<string, CreativeStage> = { premise: 'premise', 开题: 'premise', 开题立项: 'premise', 前期准备: 'premise', volume: 'volume', 分卷: 'volume', 分卷规划: 'volume', chapter: 'chapter', 分章: 'chapter', 分章创作: 'chapter' };
@@ -367,7 +403,8 @@ export const AGENT_TOOLS_PROMPT = `
 5. add_draft_note — 添加 C 稿段落批注。args: {"quote": "锚点原文(可空)", "comment": "批注内容", "tag": "讨论|文风|节奏|人设|逻辑|留白"}。
 6. add_style_rule — 添加文风规则。args: {"text": "规则文本", "enabled": true}。
 7. set_creative_stage — 切换创作阶段。args: {"stage": "premise|volume|chapter", "openTable": true}。
-8. navigate — 跳转界面。args: {"target": "table|studio|library|history", "studioTab": "可选子页 locks|world|ledger|draws|style|draft", "spreadId": "可选牌阵id如 premise/qicheng/worldbuilding/ensemble/rival/single/three", "mode": "可选 creation|fortune"}。
+8. set_chapter — 章节列表管理（切换/新建/修改章节任务与状态，切换时自动保存原章草稿并载入目标章草稿）。args: {"num": "章号如 3", "create": false（传 true 强制新建下一章）, "task": "本章任务", "title": "可选章名", "status": "可选 outline|drafting|revising|finalized 或中文状态"}。查看有哪些章节用只读工具 read_project_sections 读 sections: ["chapters"]。
+9. navigate — 跳转界面。args: {"target": "table|studio|library|history", "studioTab": "可选子页 locks|world|ledger|draws|style|chapters|draft（chapters=章节列表）", "spreadId": "可选牌阵id如 premise/qicheng/worldbuilding/ensemble/rival/single/three", "mode": "可选 creation|fortune"}。
 
 工具使用规则：
 - 用户明确要求「写进/填入/添加到工作台某处」「帮我改某字段」「切到某阶段」「打开某页面」时才调用工具；纯讨论、头脑风暴、写建议方案时**不要**调用工具，把建议留在对话里让用户审阅。
@@ -380,7 +417,7 @@ const TOOL_UNDO_KEYS: (keyof CreativeProject)[] = [
   'volumeGoal', 'volumeOutline', 'volumeUnit', 'povCharacter', 'personaFlaw', 'ironRules', 'spoilerLines',
   'worldOverview', 'worldTaboos', 'worldGlossary', 'worldMode', 'referenceNotes', 'chapterNum', 'chapterTask',
   'knownInfo', 'unknownInfo', 'prevChapterEnd', 'bannedWords', 'worldNotes', 'infoLocks', 'clueTracks',
-  'draftNotes', 'rules', 'creativeStage', 'avoidTropes', 'draftInitial', 'draftEdited', 'draftAiReport', 'lastAiOutput',
+  'draftNotes', 'rules', 'creativeStage', 'avoidTropes', 'draftInitial', 'draftEdited', 'draftAiReport', 'lastAiOutput', 'chapters', 'activeChapterId',
 ];
 
 /** 撤销时只还原工具可修改的工作台字段，保留当前最新对话记录与抽牌等其他状态 */

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ShieldCheck, BookOpenCheck, SlidersHorizontal, FilePenLine, Plus, Trash2, Copy, Download, Upload, Sparkles, ArrowRight, Check, Layers, Globe, History } from 'lucide-react';
+import { ShieldCheck, BookOpenCheck, SlidersHorizontal, FilePenLine, Plus, Trash2, Copy, Download, Upload, Sparkles, ArrowRight, Check, Layers, Globe, History, ListOrdered } from 'lucide-react';
 import type { CreativeProject, CreativeStage, ClueStatus, LockKind, DrawArchiveItem } from '@/types/creative';
 import type { SpreadId } from '@/types/tarot';
 import { getSpread } from '@/data/spreads';
@@ -20,9 +20,12 @@ import { LockedSummaryCard } from './LockedSummaryCard';
 import { useChatSidebar } from './ChatSidebarContext';
 import type { BookShelfBundle } from '@/lib/bookshelf';
 import { VersionHistoryModal } from './VersionHistoryModal';
+import { ChapterBoard, ActiveChapterBar } from './ChapterBoard';
+import { switchChapter, addChapter, updateChapterMeta, deleteChapter, moveChapter } from '@/lib/chapters';
+import type { ChapterEntry } from '@/types/creative';
 import type { BookVersionSnapshot, SnapshotReason } from '@/lib/versions';
 
-export type StudioTab = 'locks' | 'world' | 'ledger' | 'draws' | 'style' | 'draft';
+export type StudioTab = 'locks' | 'world' | 'ledger' | 'draws' | 'style' | 'chapters' | 'draft';
 
 interface Props {
   project: CreativeProject;
@@ -78,6 +81,27 @@ export const CreativeStudio: React.FC<Props> = ({ project, onUpdate, onReplacePr
   };
 
   const patch = (p: Partial<CreativeProject>) => onUpdate((prev) => ({ ...prev, ...p }));
+
+  const handleSwitchChapter = (id: string) => {
+    const target = (project.chapters || []).find((c) => c.id === id);
+    onUpdate((prev) => switchChapter(prev, id));
+    if (target && id !== project.activeChapterId) toast(`已切换到第 ${target.num} 章，本章任务、初稿与修改稿已载入`);
+  };
+  const handleCreateChapter = () => {
+    onUpdate((prev) => addChapter(prev));
+    toast('已新建下一章并切换为当前编辑章（自动带入上章结尾衔接）');
+  };
+  const handleUpdateChapterMeta = (id: string, meta: Partial<Pick<ChapterEntry, 'num' | 'title' | 'task' | 'status'>>) => {
+    onUpdate((prev) => updateChapterMeta(prev, id, meta));
+  };
+  const handleDeleteChapter = (id: string) => {
+    if (onCreateVersionSnapshot) onCreateVersionSnapshot('删除章节前自动备份', 'manual');
+    onUpdate((prev) => deleteChapter(prev, id));
+    toast('已删除章节（删除前的全部章节与草稿已自动存入历史版本快照）');
+  };
+  const handleMoveChapter = (id: string, delta: -1 | 1) => {
+    onUpdate((prev) => moveChapter(prev, id, delta));
+  };
 
   const redlineKeywords = useMemo(() => extractRedlineKeywords(project), [project]);
   const diffResult = useMemo(() => diffLines(project.draftInitial, project.draftEdited), [project.draftInitial, project.draftEdited]);
@@ -142,6 +166,7 @@ export const CreativeStudio: React.FC<Props> = ({ project, onUpdate, onReplacePr
     { id: 'ledger', label: '伏笔账本', icon: BookOpenCheck },
     { id: 'draws', label: '抽牌档案', icon: Layers },
     { id: 'style', label: '风格规则库', icon: SlidersHorizontal },
+    { id: 'chapters', label: '章节列表', icon: ListOrdered },
     { id: 'draft', label: '初稿·模板BC与改稿', icon: FilePenLine },
   ];
 
@@ -650,9 +675,22 @@ export const CreativeStudio: React.FC<Props> = ({ project, onUpdate, onReplacePr
         </section>
       )}
 
+      {tab === 'chapters' && (
+        <ChapterBoard
+          project={project}
+          onSwitch={handleSwitchChapter}
+          onCreate={handleCreateChapter}
+          onUpdateMeta={handleUpdateChapterMeta}
+          onDelete={handleDeleteChapter}
+          onMove={handleMoveChapter}
+          onOpenDraft={(id) => { handleSwitchChapter(id); setTab('draft'); }}
+        />
+      )}
+
       {/* Tab 4: Templates B/C + diff */}
       {tab === 'draft' && (
         <div className="space-y-5">
+          <ActiveChapterBar project={project} onSwitch={handleSwitchChapter} onCreate={handleCreateChapter} onManage={() => setTab('chapters')} />
           <div className="grid items-start gap-5 xl:grid-cols-[380px_minmax(0,1fr)]">
             <section className="gold-frame space-y-3 rounded-2xl bg-[#122422] p-5">
               <h3 className="text-base font-bold text-[#f3e4bf]">模板 B 参数 · 单章任务收敛</h3>
@@ -722,9 +760,25 @@ export const CreativeStudio: React.FC<Props> = ({ project, onUpdate, onReplacePr
               </div>
               <p className="text-[11px] text-[#a99e84]">分隔线将严格为 {Math.max(0, project.sceneBlocks - 1)} 行 × 每行 48 个连字符（已写入模板自检指令）。</p>
 
-              <label className="block text-xs text-[#c8a55d]">上一章结尾原文（本章第一句直接接住动作）
-                <textarea rows={3} value={project.prevChapterEnd} onChange={(e) => patch({ prevChapterEnd: e.target.value })} className="mt-1 w-full rounded-lg border border-[#d1aa5e]/25 bg-[#0b1816] px-2.5 py-2 text-xs leading-relaxed text-[#f1e7d1]" />
-              </label>
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#c8a55d]">
+                  <span>上一章结尾原文（本章第一句直接接住动作）</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const list = project.chapters || [];
+                      const idx = list.findIndex((c) => c.id === project.activeChapterId);
+                      const prev = idx > 0 ? list[idx - 1] : null;
+                      const tail = prev ? (prev.draftEdited.trim() || prev.draftInitial.trim()) : '';
+                      if (!prev || !tail) { toast('列表中上一章还没有正文可取'); return; }
+                      patch({ prevChapterEnd: tail.slice(-500) });
+                      toast(`已取第 ${prev.num} 章正文末尾 500 字作为衔接`);
+                    }}
+                    className="cursor-pointer text-[11px] text-[#8fd3c8] hover:underline"
+                  >取列表上一章末尾</button>
+                </div>
+                <textarea aria-label="上一章结尾原文" rows={3} value={project.prevChapterEnd} onChange={(e) => patch({ prevChapterEnd: e.target.value })} className="mt-1 w-full rounded-lg border border-[#d1aa5e]/25 bg-[#0b1816] px-2.5 py-2 text-xs leading-relaxed text-[#f1e7d1]" />
+              </div>
             </section>
 
             <section className="space-y-5">

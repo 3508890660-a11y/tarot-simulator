@@ -5,6 +5,7 @@
  * - 安全约定：绝不读取或返回任何 API Key / Token；牌桌未翻开牌默认不泄露牌名（除非显式 includeUnrevealed: true）。
  */
 import type { CreativeProject, ClueTrack } from '@/types/creative';
+import { CHAPTER_STATUS_META } from './chapters';
 import type { LiveTableSnapshot, ReadingRecord } from '@/types/tarot';
 import { ALL_CARDS, CARD_BY_ID } from '@/data/cards';
 import { SPREADS, TOPICS, getSpread } from '@/data/spreads';
@@ -222,6 +223,23 @@ export const SECTION_SPECS: SectionSpec[] = [
     ].join('\n'),
   },
   {
+    id: 'chapters', label: '章节列表（各章进度与任务）',
+    aliases: ['chapters', 'chapterList', '章节', '章节列表', '章节表', '各章进度', '分章列表'],
+    nonempty: (p) => (p.chapters || []).length > 0,
+    sizeHint: (p) => `${(p.chapters || []).length}章`,
+    render: (p) => {
+      const list = p.chapters || [];
+      if (!list.length) return '（章节列表为空）';
+      const finalized = list.filter((c) => c.status === 'finalized').length;
+      const head = `共 ${list.length} 章｜已定稿 ${finalized} 章｜当前活跃章：第 ${p.chapterNum} 章（当前活跃章正文用 draftInitial / draftEdited 区块读取）`;
+      const rows = list.map((c, i) => {
+        const active = c.id === p.activeChapterId ? ' ★当前' : '';
+        return `${i + 1}. 第${c.num}章${c.title ? `《${c.title}》` : ''}${active} [${CHAPTER_STATUS_META[c.status].label}]｜任务：${c.task || '（未填）'}｜初稿 ${c.draftInitial.length} 字 / 修改稿 ${c.draftEdited.length} 字${c.draftNotes.length ? `｜批注 ${c.draftNotes.length} 条` : ''}`;
+      });
+      return [head, ...rows].join('\n');
+    },
+  },
+  {
     id: 'styleRules', label: '文风规则库',
     aliases: ['styleRules', 'rules', '文风规则', '风格规则', '文风库'],
     nonempty: (p) => p.rules.length > 0, sizeHint: (p) => `${p.rules.filter((r) => r.enabled).length}/${p.rules.length}条启用`,
@@ -387,7 +405,7 @@ export function buildWorkspaceIndex(project: CreativeProject, ctx: ReadToolConte
   const stageLabel = STAGE_LABEL[project.creativeStage] || project.creativeStage;
   const lines: string[] = [
     '【全工作台按需读取索引（只有目录与规模，不含长文全文）】',
-    `当前活跃作品：《${project.bookTitle || '未命名作品'}》｜阶段：${stageLabel}｜世界模式：${project.worldMode === 'realistic' ? '现实/类现实' : '架空/幻想'}｜卷次：${project.volumeUnit}｜章号：${project.chapterNum}`,
+    `当前活跃作品：《${project.bookTitle || '未命名作品'}》｜阶段：${stageLabel}｜世界模式：${project.worldMode === 'realistic' ? '现实/类现实' : '架空/幻想'}｜卷次：${project.volumeUnit}｜章号：${project.chapterNum}｜章节列表共 ${(project.chapters || []).length} 章`,
     '当前作品可读区块目录（调用 read_project_sections 时把左侧英文 key 放进 sections 数组即可精准读取；也支持中文别名）：',
     formatSectionDirectory(project),
   ];

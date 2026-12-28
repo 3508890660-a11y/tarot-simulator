@@ -75,6 +75,26 @@ export interface LastCreationDraw {
   updatedAt: string;
 }
 
+export type ChapterStatus = 'outline' | 'drafting' | 'revising' | 'finalized';
+
+export interface ChapterEntry {
+  id: string;
+  num: string; // 章号，如 "1"、"12"
+  title: string; // 本章标题（可选）
+  task: string; // 本章任务（一句话核心动作与结果）
+  status: ChapterStatus; // 大纲 / 初稿 / 改稿中 / 已定稿
+  draftInitial: string;
+  draftEdited: string;
+  draftNotes: DraftNote[];
+  draftAiReport: string;
+  chapterCardKey: string;
+  lastDraw: LastCreationDraw | null;
+  prevChapterEnd: string;
+  knownInfo: string;
+  unknownInfo: string;
+  updatedAt: string;
+}
+
 export interface CreativeProject {
   bookTitle: string;
   volumeUnit: string;
@@ -92,6 +112,8 @@ export interface CreativeProject {
 
   chapterNum: string;
   chapterTask: string;
+  chapters: ChapterEntry[]; // 章节列表（各章独立草稿/任务/状态）；当前活跃章始终与上方扁平字段双向同步
+  activeChapterId: string;
   wordMin: number;
   wordMax: number;
   sceneBlocks: number;
@@ -144,6 +166,8 @@ export const DEFAULT_CREATIVE_PROJECT: CreativeProject = {
   clueTracks: [],
   chapterNum: '1',
   chapterTask: '',
+  chapters: [],
+  activeChapterId: '',
   wordMin: 2400,
   wordMax: 2800,
   sceneBlocks: 3,

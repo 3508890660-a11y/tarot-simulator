@@ -1,7 +1,7 @@
 {
   "name": "astral-tarot",
   "private": true,
-  "version": "0.14.0",
+  "version": "0.15.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,7 +12,9 @@
     "prebuild": "node scripts/sync-art-manifest.mjs",
     "pack:release": "npm run build && node scripts/pack-release.mjs",
     "test": "node scripts/run-tests.mjs",
-    "test:e2e": "node scripts/e2e-persistence.mjs"
+    "test:e2e": "node scripts/e2e-persistence.mjs && node scripts/e2e-chapters-permissions.mjs",
+    "test:e2e:persistence": "node scripts/e2e-persistence.mjs",
+    "test:e2e:chapters": "node scripts/e2e-chapters-permissions.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",

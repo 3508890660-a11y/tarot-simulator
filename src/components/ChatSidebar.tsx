@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Send, Square, Bot, User, Settings2, Maximize2, Copy, Sparkles, AlertTriangle, ChevronsRight, Globe, Loader2, Wrench, Undo2 } from 'lucide-react';
+import { X, Send, Square, Bot, User, Settings2, Maximize2, Copy, Sparkles, AlertTriangle, ChevronsRight, Globe, Loader2, Wrench, Undo2, ShieldCheck } from 'lucide-react';
 import type { CreativeProject, AiChatMessage } from '@/types/creative';
 import type { LiveTableSnapshot, ReadingRecord } from '@/types/tarot';
 import { bookDisplayTitle, type BookShelfBundle } from '@/lib/bookshelf';
-import { buildWorkspaceIndex, isReadToolName, type ReadToolContext } from '@/lib/agentReadTools';
+import { buildWorkspaceIndex, type ReadToolContext } from '@/lib/agentReadTools';
 import { callChatCompletion, callChatWithAutoContinue, isLengthFinishReason } from '@/lib/llmClient';
 import { buildContinuationPrompt, clampAutoContinueRounds, mergeContinuationText } from '@/lib/continuation';
 import { makeId } from '@/lib/random';
@@ -16,6 +16,7 @@ import { WebSearchSettingsModal } from './WebSearchSettingsModal';
 import { loadWebSearchSettings, prepareAutoBookContext, extractBookTitles } from '@/lib/webSearch';
 import { AGENT_TOOLS_PROMPT, restoreToolUndoSnapshot, parseToolCalls, stripIncompleteToolText, executeProjectTools, buildToolFeedbackPrompt, type AgentWorkspaceCommand, type ToolRunLog, type ToolCallSpec } from '@/lib/agentTools';
 import { SECTION_LABELS, diffSnapshotKeys, extractSnapshotPayload, type SnapshotSectionKey } from '@/lib/versions';
+import { PERMISSION_MODE_OPTIONS, isToolPermissionMode, initialPermissionModeFromLegacy, permissionModePrompt, partitionToolCalls, buildBlockedWriteLogs, buildUserRejectedLogs, buildDryRunPreview, type ToolPermissionMode, type DryRunPreview } from '@/lib/toolPermissions';
 
 type ApplyKey =
   | 'ironAppend' | 'ironReplace'
@@ -62,20 +63,20 @@ function mergeLines(existing: string, incoming: string[]): string {
   return [...oldLines, ...added].join('\n');
 }
 
-function buildSystemPrompt(project: CreativeProject, includeContext: boolean, toolsEnabled = false, indexText = ''): string {
+function buildSystemPrompt(project: CreativeProject, includeContext: boolean, toolsEnabled = false, indexText = '', permissionMode: ToolPermissionMode = 'auto'): string {
   const base = `你是一位资深长篇小说创作编辑与策划搭档，正在和用户进行「AI 直接对话」。
 工作准则：
 1. 语言直接、具体、可执行，不堆空泛套话，不吹捧用户；发现设定矛盾要直说并给出换法。
 2. 用户拥有最终审美与拍板权，你可以给出 2 个方向的对比，但不要替用户强行决定主题。
 3. 当用户要大纲铁律 / 边界线 / 世界铁律时，请尽量用清晰的编号列表每行一条输出短句规则，方便用户一键写入定稿面板；长方案可用 Markdown 标题与小节组织。
-4. 纯对话给出的方案默认只是提案；若开启了「工具操作」权限，你明确调用写入工具会直接改动工作台（用户可一键撤销），未调用写入工具就不要声称已经改过设定。${
+4. 纯对话给出的方案默认只是提案；写工具是否直接生效取决于当前「AI 工具权限模式」（仅读取 / 写前问我 / 完全自主），未被系统确认执行成功的写入不要在回复里声称已经改过设定。${
     project.creativeStage === 'premise'
       ? '5. 当前作品处于开题前期准备阶段：用户会做多轮探索与准备，鼓励多给候选方向、对比优劣并列出待验证问题；除非用户明确要求，不要把主角/反派/分卷一次全锁死，也不要催促用户立刻进入分卷。'
       : ''
   }`;
-  if (!includeContext) return base + (toolsEnabled ? AGENT_TOOLS_PROMPT : '');
+  if (!includeContext) return base + (toolsEnabled ? AGENT_TOOLS_PROMPT + permissionModePrompt(permissionMode) : '');
   if (toolsEnabled) {
-    return `${base}\n\n${indexText || '（目录索引生成中，可用 get_workspace_index 工具获取）'}${AGENT_TOOLS_PROMPT}`;
+    return `${base}\n\n${indexText || '（目录索引生成中，可用 get_workspace_index 工具获取）'}${AGENT_TOOLS_PROMPT}${permissionModePrompt(permissionMode)}`;
   }
 
   const parts: string[] = [];
@@ -95,7 +96,7 @@ function buildSystemPrompt(project: CreativeProject, includeContext: boolean, to
     ? '当前世界观模式为「现实/类现实」（七维 id 映射：origin=核心动力与稀缺资源，power=组织与权力结构，geography=空间与场景地图，daily=日常节律与群体文化，crack=现实矛盾与压力源，faith=价值观与心理禁忌，coreWorld=核心张力）'
     : '当前世界观模式为「架空幻想」（七维 id：origin=力量本源，power=权力制度，geography=地理资源，daily=日常民俗，crack=冲突裂缝，faith=信仰代价，coreWorld=核心张力）';
   parts.push(`【世界观维度映射】${wModeLine}`);
-  return `${base}\n\n以下是该作品目前已锁定的上下文（你的建议不得与之硬冲突，若用户明确要求改铁律，请提醒这会改动锁定骨架）：\n\n${parts.join('\n\n')}${toolsEnabled ? AGENT_TOOLS_PROMPT : ''}`;
+  return `${base}\n\n以下是该作品目前已锁定的上下文（你的建议不得与之硬冲突，若用户明确要求改铁律，请提醒这会改动锁定骨架）：\n\n${parts.join('\n\n')}${toolsEnabled ? AGENT_TOOLS_PROMPT + permissionModePrompt(permissionMode) : ''}`;
 }
 
 interface Props {
@@ -137,7 +138,16 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
   const [autoRound, setAutoRound] = useState<{ round: number; max: number } | null>(null);
   const [wsSettingsOpen, setWsSettingsOpen] = useState(false);
   const [searchingTitles, setSearchingTitles] = useState<string[]>([]);
-  const [toolsEnabled, setToolsEnabled] = useLocalStorage<boolean>('astral-chat-tools-enabled', true);
+  const [permissionMode, setPermissionMode] = useLocalStorage<ToolPermissionMode>(
+    'astral-chat-permission-mode',
+    initialPermissionModeFromLegacy(typeof localStorage !== 'undefined' ? localStorage.getItem('astral-chat-tools-enabled') : null),
+  );
+  const permissionModeRef = useRef<ToolPermissionMode>(permissionMode);
+  useEffect(() => { permissionModeRef.current = permissionMode; }, [permissionMode]);
+  // 三档权限下都启用只读工具与索引目录；写工具在各档位循环内按规则拦截或请求确认
+  const toolsEnabled = true;
+  const [pendingToolConfirm, setPendingToolConfirm] = useState<DryRunPreview | null>(null);
+  const pendingConfirmResolveRef = useRef<((ok: boolean) => void) | null>(null);
   const [liveToolRuns, setLiveToolRuns] = useState<ToolRunLog[]>([]);
   const [toolStatusText, setToolStatusText] = useState('');
   const [undoSnapshot, setUndoSnapshot] = useState<CreativeProject | null>(null);
@@ -158,8 +168,8 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
   const sendRef = useRef<(text: string, retry?: boolean) => Promise<void>>(async () => {});
 
   const messages = project.aiChat || [];
-  const [visibleMsgCount, setVisibleMsgCount] = useState(40);
-  useEffect(() => { setVisibleMsgCount(40); }, [bookShelf?.activeBookId]);
+  const [msgPageState, setMsgPageState] = useState<{ bookId: string | undefined; count: number }>({ bookId: bookShelf?.activeBookId, count: 40 });
+  const visibleMsgCount = msgPageState.bookId === bookShelf?.activeBookId ? msgPageState.count : 40;
   const visibleMessages = useMemo(() => messages.slice(Math.max(0, messages.length - visibleMsgCount)), [messages, visibleMsgCount]);
   const hiddenMsgCount = Math.max(0, messages.length - visibleMessages.length);
   const isLocalEndpoint = /localhost|127\.0\.0.1/.test(settings.baseUrl);
@@ -194,7 +204,7 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
   }, [messages.length, open, running]);
 
   useEffect(() => {
-    return () => { abortRef.current?.abort(); if (timerRef.current) window.clearInterval(timerRef.current); };
+    return () => { abortRef.current?.abort(); pendingConfirmResolveRef.current?.(false); pendingConfirmResolveRef.current = null; if (timerRef.current) window.clearInterval(timerRef.current); };
   }, []);
 
   useEffect(() => {
@@ -217,6 +227,13 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preset]);
+
+  const answerToolConfirm = (ok: boolean) => {
+    const resolve = pendingConfirmResolveRef.current;
+    pendingConfirmResolveRef.current = null;
+    setPendingToolConfirm(null);
+    if (resolve) resolve(ok);
+  };
 
   const doRequest = async (promptText: string, historySource: AiChatMessage[], appendUser: boolean) => {
     if (running) return;
@@ -287,7 +304,7 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
         if (controller.signal.aborted) throw new Error('已手动停止本次生成。');
       }
 
-      const sysPrompt = buildSystemPrompt(projectRef.current, includeContext, toolsEnabled, toolsEnabled ? buildWorkspaceIndex(projectRef.current, makeReadCtx(projectRef.current)) : '') + (extraWebBlock ? `\n\n${extraWebBlock}` : '');
+      const sysPrompt = buildSystemPrompt(projectRef.current, includeContext, toolsEnabled, buildWorkspaceIndex(projectRef.current, makeReadCtx(projectRef.current)), permissionModeRef.current) + (extraWebBlock ? `\n\n${extraWebBlock}` : '');
       let apiHistory = historySource.slice(-20).map((m) => ({ role: m.role, content: m.content }));
       let currentPrompt = promptText.trim();
       let truncated = false;
@@ -323,32 +340,67 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
           break;
         }
 
-        const exec = executeProjectTools(projectRef.current, parsed.calls, makeReadCtx(projectRef.current));
+        const batchLogs: ToolRunLog[] = [];
+        const { readCalls, writeCalls } = partitionToolCalls(parsed.calls);
 
-        // 记录首次工具执行前的快照（一键撤销本轮全部 AI 改动 + 持久化到版本历史）
-        if (!turnUndoSaved && parsed.calls.some((c) => !isReadToolName(c.name))) {
-          try { setUndoSnapshot(JSON.parse(JSON.stringify(projectRef.current)) as CreativeProject); } catch { /* ignore */ }
-          if (onAutoSnapshot) {
-            try {
-              const label = buildSnapshotLabelForChange(projectRef.current, exec.nextProject, 'AI 修改前自动备份');
-              if (label) onAutoSnapshot(projectRef.current, label);
-            } catch { /* 快照失败不阻塞工具执行 */ }
+        // 1. 只读查询工具在三档权限下都直接执行
+        if (readCalls.length > 0) {
+          const rExec = executeProjectTools(projectRef.current, readCalls, makeReadCtx(projectRef.current));
+          projectRef.current = rExec.nextProject;
+          onUpdateProject(() => rExec.nextProject);
+          batchLogs.push(...rExec.logs);
+        }
+
+        // 2. 写入与跳转工具按「仅读取 / 写前问我 / 完全自主」分档处理
+        if (writeCalls.length > 0) {
+          const modeNow = permissionModeRef.current;
+          if (modeNow === 'readonly') {
+            batchLogs.push(...buildBlockedWriteLogs(writeCalls));
+          } else {
+            let approved = true;
+            if (modeNow === 'confirm') {
+              const preview = buildDryRunPreview(projectRef.current, writeCalls);
+              setToolStatusText('等待你确认 AI 请求的写入操作…');
+              approved = await new Promise<boolean>((resolve) => {
+                pendingConfirmResolveRef.current = resolve;
+                setPendingToolConfirm(preview);
+              });
+              pendingConfirmResolveRef.current = null;
+              setPendingToolConfirm(null);
+              if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+            }
+
+            if (approved) {
+              const wExec = executeProjectTools(projectRef.current, writeCalls, makeReadCtx(projectRef.current));
+              if (!turnUndoSaved) {
+                try { setUndoSnapshot(JSON.parse(JSON.stringify(projectRef.current)) as CreativeProject); } catch { /* ignore */ }
+                if (onAutoSnapshot) {
+                  try {
+                    const label = buildSnapshotLabelForChange(projectRef.current, wExec.nextProject, 'AI 修改前自动备份');
+                    if (label) onAutoSnapshot(projectRef.current, label);
+                  } catch { /* 快照失败不阻塞工具执行 */ }
+                }
+                turnUndoSaved = true;
+              }
+              projectRef.current = wExec.nextProject;
+              onUpdateProject(() => wExec.nextProject);
+              for (const cmd of wExec.workspaceCmds) {
+                if (onWorkspaceCommand) onWorkspaceCommand(cmd);
+              }
+              batchLogs.push(...wExec.logs);
+            } else {
+              batchLogs.push(...buildUserRejectedLogs());
+            }
           }
-          turnUndoSaved = true;
         }
 
-        projectRef.current = exec.nextProject;
-        onUpdateProject(() => exec.nextProject);
-        for (const cmd of exec.workspaceCmds) {
-          if (onWorkspaceCommand) onWorkspaceCommand(cmd);
-        }
-        turnLogs.push(...exec.logs);
+        turnLogs.push(...batchLogs);
         setLiveToolRuns(compactToolRuns(turnLogs));
-        setToolStatusText(exec.logs.some((l) => l.kind === 'read') ? '已取回所需资料，AI 正在阅读并继续处理…' : '已执行工作台工具，AI 正在读取执行结果继续处理…');
+        setToolStatusText(batchLogs.some((l) => l.kind === 'read') && batchLogs.every((l) => l.kind === 'read') ? '已取回所需资料，AI 正在阅读并继续处理…' : '已处理工具批次，AI 正在读取执行结果继续处理…');
         upsertTurnMessage({ toolRuns: compactToolRuns(turnLogs) });
 
         apiHistory = [...apiHistory, { role: 'assistant', content: res.text }];
-        currentPrompt = buildToolFeedbackPrompt(exec.logs);
+        currentPrompt = buildToolFeedbackPrompt(batchLogs);
       }
 
       const finalMsg: AiChatMessage = {
@@ -457,7 +509,7 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
         settings,
         apiKey,
         prompt: buildContinuationPrompt(target.content),
-        systemPrompt: buildSystemPrompt(project, includeContext, toolsEnabled, toolsEnabled ? buildWorkspaceIndex(project, makeReadCtx(project)) : ''),
+        systemPrompt: buildSystemPrompt(project, includeContext, toolsEnabled, buildWorkspaceIndex(project, makeReadCtx(project)), permissionModeRef.current),
         history,
         signal: controller.signal,
         onToken: (acc) => setStreamingText(acc),
@@ -553,8 +605,9 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
     </div>
   );
 
+  const modeBadge = permissionMode === 'readonly' ? '权限：仅读取' : permissionMode === 'confirm' ? '权限：写前问我' : '权限：完全自主';
   const contextBadges = useMemo(() => {
-    if (toolsEnabled) return ['全模块目录索引', 'AI 按需工具读取正文（含其他书/牌桌/历史/牌库）'];
+    if (toolsEnabled) return [modeBadge, '全模块目录索引', 'AI 按需工具读取正文（含其他书/牌桌/历史/牌库）'];
     return [
       project.premiseSummary.trim() ? '立项骨架' : '',
       project.volumeOutline.trim() ? '本卷走法' : '',
@@ -562,7 +615,7 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
       project.spoilerLines.trim() ? '边界线' : '',
       (project.worldOverview.trim() || project.worldTaboos.trim()) ? '世界观' : '',
     ].filter(Boolean);
-  }, [project, toolsEnabled]);
+  }, [project, toolsEnabled, modeBadge]);
 
   const QUICK_PROMPTS = [
     { label: '提炼大纲铁律', text: '请根据当前立项骨架、人设缺陷、世界观与边界线，提炼 3～5 条「最少而硬」的大纲铁律。要求每条具体、客观可核对、写正文绝不能违背，用编号列表每行一条输出，不要写解释段落。' },
@@ -616,9 +669,27 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
                 <input type="checkbox" aria-label="侧边栏快速开关自动续写" checked={settings.autoContinue === true} onChange={(e) => updateSettings({ autoContinue: e.target.checked })} className="accent-[#d4af61]" />
                 自动续写
               </label>
-              <label className="flex cursor-pointer items-center gap-1 text-[#f2d892]" title="允许 AI 通过工具调用直接修改工作台字段、设定、阶段与跳转页面（自动执行后回传结果）">
-                <input type="checkbox" aria-label="开启 AI 直接操作工作台权限" checked={toolsEnabled} onChange={(e) => setToolsEnabled(e.target.checked)} className="accent-[#d4af61]" />
-                工具操作
+              <label className="flex items-center gap-1 text-[#f2d892]" title={PERMISSION_MODE_OPTIONS.find((o) => o.value === permissionMode)?.hint || ''}>
+                <ShieldCheck size={12} className="shrink-0" />
+                <select
+                  aria-label="AI 工具权限模式"
+                  value={permissionMode}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (isToolPermissionMode(v)) {
+                      setPermissionMode(v);
+                      // 切到「仅读取」时若有挂起的写入确认，直接拒绝以继续对话
+                      if (v === 'readonly' && pendingConfirmResolveRef.current) {
+                        pendingConfirmResolveRef.current(false);
+                        pendingConfirmResolveRef.current = null;
+                        setPendingToolConfirm(null);
+                      }
+                    }
+                  }}
+                  className="cursor-pointer rounded-md border border-[#d1aa5e]/35 bg-[#0b1816] px-1.5 py-0.5 text-[11px] text-[#f2d892]"
+                >
+                  {PERMISSION_MODE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
               </label>
             </div>
             <div className="flex items-center gap-2">
@@ -677,7 +748,7 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
             <div className="flex justify-center pt-1">
               <button
                 type="button"
-                onClick={() => setVisibleMsgCount((c) => c + 50)}
+                onClick={() => setMsgPageState({ bookId: bookShelf?.activeBookId, count: visibleMsgCount + 50 })}
                 className="cursor-pointer rounded-full border border-[#d1aa5e]/30 bg-[#122422] px-3 py-1.5 text-[11px] text-[#e8c77e] hover:border-[#d4af61]"
               >
                 加载更早的 {Math.min(50, hiddenMsgCount)} 条对话（已折叠 {hiddenMsgCount} 条 / 共 {messages.length} 条）
@@ -834,6 +905,53 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
 
         {/* Input area */}
         <div className="border-t border-[#d1aa5e]/20 bg-[#122825] p-3 space-y-2">
+          {pendingToolConfirm && (
+            <div className="space-y-2.5 rounded-xl border border-[#d4af61]/60 bg-[#2b2310] p-3 text-xs text-[#f5d88b] shadow-lg" data-tool-confirm-card="true" role="alertdialog" aria-label="AI 写入操作确认">
+              <div className="flex items-center gap-1.5 font-bold text-[#f8e2a8]">
+                <ShieldCheck size={14} /> AI 请求执行 {pendingToolConfirm.writeCount} 项写操作（当前「写前问我」模式）
+              </div>
+              {pendingToolConfirm.changedLabels.length > 0 && (
+                <div className="flex flex-wrap gap-1 text-[10px]">
+                  <span className="text-[#d8ccb2]">涉及区块：</span>
+                  {pendingToolConfirm.changedLabels.map((lbl) => <span key={lbl} className="rounded bg-[#d4af61]/25 px-1.5 py-0.5 text-[#f8e2a8]">{lbl}</span>)}
+                </div>
+              )}
+              <ul className="max-h-36 space-y-1.5 overflow-y-auto pr-1 text-[11px] leading-relaxed">
+                {pendingToolConfirm.items.map((it, idx) => (
+                  <li key={idx} className={it.ok ? 'text-[#f3e4bf]' : 'text-[#ffb4a8]'}>
+                    <div className="font-semibold">• {it.summary}</div>
+                    {it.detail && <div className="pl-3 text-[#d8ccb2]">{it.detail}</div>}
+                  </li>
+                ))}
+              </ul>
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  aria-label="确认允许本次 AI 写入"
+                  onClick={() => answerToolConfirm(true)}
+                  className="cursor-pointer rounded-lg bg-[#d4af61] px-3 py-1.5 text-xs font-bold text-[#102220] hover:bg-[#e5c275]"
+                >
+                  允许执行
+                </button>
+                <button
+                  type="button"
+                  aria-label="拒绝本次 AI 写入"
+                  onClick={() => answerToolConfirm(false)}
+                  className="cursor-pointer rounded-lg border border-[#ffb4a8]/50 bg-black/25 px-3 py-1.5 text-xs text-[#ffc2b8] hover:bg-[#9d3d30]/30"
+                >
+                  拒绝本次
+                </button>
+                <button
+                  type="button"
+                  title="把权限切到「完全自主」并允许本次写入"
+                  onClick={() => { setPermissionMode('auto'); permissionModeRef.current = 'auto'; answerToolConfirm(true); }}
+                  className="ml-auto cursor-pointer text-[10px] text-[#bfb399] hover:text-[#f8e2a8] hover:underline"
+                >
+                  切为完全自主并执行
+                </button>
+              </div>
+            </div>
+          )}
           <div className="flex flex-wrap gap-1">
             {QUICK_PROMPTS.map((q) => (
               <button
@@ -856,13 +974,13 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (!running) { void doRequest(input, messages, true); setInput(''); } }
             }}
-            placeholder={toolsEnabled ? "可聊想法，也可直接吩咐：「把力量本源填成…」「进入分卷阶段」「打开世界观页」（Ctrl+Enter 发送）" : "输入你的想法（Ctrl+Enter 发送）"}
+            placeholder={permissionMode === 'readonly' ? '当前「仅读取」：AI 可查资料回答，不会修改工作台（Ctrl+Enter 发送）' : permissionMode === 'confirm' ? '当前「写前问我」：可吩咐改工作台，写入前会弹确认卡（Ctrl+Enter 发送）' : '可聊想法，也可直接吩咐：「把力量本源填成…」「进入分卷阶段」（Ctrl+Enter 发送）'}
             className="w-full rounded-xl border border-[#d1aa5e]/30 bg-[#091512] px-3 py-2 text-xs leading-relaxed text-[#f1e7d1] placeholder:text-[#8f8672] focus:border-[#d4af61] focus:outline-none"
           />
           <div className="flex items-center justify-between gap-2 text-[10px] text-[#8f8672]">
             <span className="truncate">当前模型：{settings.model || '未设置'}</span>
             {running ? (
-              <button type="button" onClick={() => abortRef.current?.abort()} className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-lg bg-[#b84a39] px-3 py-1.5 text-xs font-bold text-white">
+              <button type="button" onClick={() => { abortRef.current?.abort(); answerToolConfirm(false); }} className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-lg bg-[#b84a39] px-3 py-1.5 text-xs font-bold text-white">
                 <Square size={11} /> 停止
               </button>
             ) : (

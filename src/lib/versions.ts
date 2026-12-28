@@ -8,7 +8,7 @@ export const SNAPSHOT_SECTIONS = [
   'volumeUnit', 'volumeGoal', 'volumeOutline',
   'ironRules', 'spoilerLines', 'bannedWords', 'infoLocks', 'rules', 'clueTracks',
   'worldOverview', 'worldMode', 'worldNotes', 'worldTaboos', 'worldGlossary',
-  'povCharacter', 'personaFlaw', 'chapterNum', 'chapterTask', 'prevChapterEnd',
+  'povCharacter', 'personaFlaw', 'chapterNum', 'chapterTask', 'prevChapterEnd', 'chapters', 'activeChapterId',
   'knownInfo', 'unknownInfo', 'referenceNotes',
   'draftInitial', 'draftEdited', 'draftNotes', 'draftAiReport', 'lastAiOutput',
 ] as const satisfies readonly (keyof CreativeProject)[];
@@ -39,6 +39,8 @@ export const SECTION_LABELS: Record<SnapshotSectionKey, string> = {
   personaFlaw: '人物心结缺陷',
   chapterNum: '章节号',
   chapterTask: '本章任务',
+  chapters: '章节列表（各章草稿/任务/状态）',
+  activeChapterId: '当前编辑章节指针',
   prevChapterEnd: '上章结尾',
   knownInfo: '读者已知信息',
   unknownInfo: '读者未知信息',

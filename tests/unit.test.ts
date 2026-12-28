@@ -10,8 +10,9 @@ import { formatBytes, isQuotaCritical, parseFullBackupText, serializeFullBackup 
 import { collapseDiffLines, diffLines } from '../src/lib/diff';
 import { sanitizeTableSession, parseTableSessionRaw, type TableSanitizeOptions } from '../src/lib/tableSession';
 
+const SHARED_BASE: CreativeProject = mergeCreativeProject(DEFAULT_CREATIVE_PROJECT);
 const baseProject = (overrides: Partial<CreativeProject> = {}): CreativeProject => ({
-  ...mergeCreativeProject(DEFAULT_CREATIVE_PROJECT),
+  ...SHARED_BASE,
   ...overrides,
 });
 
@@ -32,7 +33,7 @@ test('mergeCreativeProject 不再截断抽牌档案 30 条与 AI 对话 50 条',
   assert.equal(merged.aiChat[129].id, 'm129');
 });
 
-test('版本快照：保存与恢复只覆盖 34 个内容区块，保留当前 aiChat 与 drawArchive', () => {
+test('版本快照：保存与恢复只覆盖快照指定内容区块，保留当前 aiChat 与 drawArchive', () => {
   const orig = baseProject({ ironRules: '铁律A', premiseSummary: '骨架A', draftEdited: '旧修改稿', bookTitle: '测试书' });
   const snap = createVersionSnapshot('book1', orig, 'v1', 'manual', 'snap1', '2026-12-28T00:00:00.000Z');
 
@@ -157,4 +158,104 @@ test('牌桌会话清洗：过滤非法牌位与重复牌、补全剩余牌、sh
   assert.equal(sanitizeTableSession({ spreadId: 'unknown-spread' }, tableOpts()), null);
   assert.equal(parseTableSessionRaw('not json', tableOpts()), null);
   assert.equal(parseTableSessionRaw(null, tableOpts()), null);
+});
+
+import { switchChapter, addChapter, updateChapterMeta, deleteChapter, moveChapter } from '../src/lib/chapters';
+import { executeProjectTools } from '../src/lib/agentTools';
+import { partitionToolCalls, buildBlockedWriteLogs, buildUserRejectedLogs, buildDryRunPreview, initialPermissionModeFromLegacy } from '../src/lib/toolPermissions';
+
+test('章节模型：旧项目自动迁移第 1 章、切章保留各自草稿并自动带上上章结尾', () => {
+  const legacy = mergeCreativeProject({ ...DEFAULT_CREATIVE_PROJECT, chapterNum: '1', chapterTask: '第一章任务', draftEdited: '第一段正文\n\n第一章结尾ABC' });
+  assert.equal(legacy.chapters.length, 1);
+  assert.equal(legacy.chapters[0].task, '第一章任务');
+
+  const p2 = addChapter(legacy);
+  assert.equal(p2.chapters.length, 2);
+  assert.equal(p2.chapterNum, '2');
+  assert.equal(p2.draftEdited, '', '新章修改稿应为空');
+  assert.ok(p2.prevChapterEnd.includes('第一章结尾ABC'), '新章自动带入上章结尾');
+  assert.equal(p2.chapters[0].draftEdited, '第一段正文\n\n第一章结尾ABC', '切走后第 1 章草稿完整保留在章节条目里');
+
+  const edited2 = mergeCreativeProject({ ...p2, chapterNum: '2', chapterTask: '第二章新任务', draftEdited: '第2章草稿内容' });
+  assert.equal(edited2.chapters[1].task, '第二章新任务', '扁平字段修改同步进活跃章');
+  assert.equal(edited2.chapters[0].task, '第一章任务', '非活跃章不受污染');
+
+  const back1 = switchChapter(edited2, edited2.chapters[0].id);
+  assert.equal(back1.chapterNum, '1');
+  assert.equal(back1.chapterTask, '第一章任务');
+  assert.equal(back1.draftEdited, '第一段正文\n\n第一章结尾ABC');
+  assert.equal(back1.chapters[1].draftEdited, '第2章草稿内容');
+});
+
+test('章节元信息与删除/排序边界', () => {
+  let p = addChapter(mergeCreativeProject(DEFAULT_CREATIVE_PROJECT));
+  p = updateChapterMeta(p, p.activeChapterId, { num: '5', title: '第五章标题', task: '第五章任务', status: 'finalized' });
+  assert.equal(p.chapterNum, '5');
+  assert.equal(p.chapterTask, '第五章任务');
+  assert.equal(p.chapters.find((c) => c.id === p.activeChapterId)?.title, '第五章标题');
+
+  // 改非活跃章不动扁平字段
+  const firstId = p.chapters[0].id;
+  p = updateChapterMeta(p, firstId, { task: '改后的首章任务', num: '01' });
+  assert.equal(p.chapterNum, '5');
+  assert.equal(p.chapterTask, '第五章任务');
+
+  // 移动非活跃章不改变活跃内容
+  const beforeActive = p.activeChapterId;
+  p = moveChapter(p, firstId, 1);
+  assert.equal(p.chapters[1].id, firstId);
+  assert.equal(p.activeChapterId, beforeActive);
+
+  // 删除当前活跃章切到相邻章，草稿跟随
+  p = mergeCreativeProject({ ...p, draftEdited: '第5章专属修改稿' });
+  p = deleteChapter(p, p.activeChapterId);
+  assert.equal(p.chapters.length, 1);
+  assert.notEqual(p.chapterNum, '5');
+  assert.equal(p.chapters[0].id, p.activeChapterId);
+
+  // 最后一章不可删除
+  const only = deleteChapter(p, p.activeChapterId);
+  assert.equal(only.chapters.length, 1);
+});
+
+test('AI set_chapter 工具与只读 chapters 区块可用', () => {
+  const proj = mergeCreativeProject(DEFAULT_CREATIVE_PROJECT);
+  const created = executeProjectTools(proj, [{ name: 'set_chapter', args: { create: true, num: '3', task: 'AI建的第3章任务', status: 'drafting' } }]);
+  assert.equal(created.logs[0].ok, true);
+  assert.equal(created.nextProject.chapterNum, '3');
+  assert.equal(created.nextProject.chapterTask, 'AI建的第3章任务');
+  assert.equal(created.nextProject.chapters.length, 2);
+  assert.equal(created.nextProject.creativeStage, 'chapter');
+
+  const switched = executeProjectTools(created.nextProject, [{ name: 'set_chapter', args: { num: '1' } }]);
+  assert.equal(switched.logs[0].ok, true);
+  assert.equal(switched.nextProject.chapterNum, '1');
+  assert.equal(switched.nextProject.chapters.length, 2, '切回已有第 1 章不会重复新建');
+});
+
+test('AI 权限三档：只读/写分流、仅读拦截日志、拒绝反馈与模拟预演无副作用', () => {
+  assert.equal(initialPermissionModeFromLegacy('false'), 'readonly');
+  assert.equal(initialPermissionModeFromLegacy('true'), 'auto');
+  assert.equal(initialPermissionModeFromLegacy(null), 'auto');
+
+  const calls = [
+    { name: 'read_project_sections', args: { sections: ['ironRules'] } },
+    { name: 'update_fields', args: { fields: { ironRules: '权限测试铁律' } } },
+    { name: 'navigate', args: { target: 'studio' } },
+  ];
+  const { readCalls, writeCalls } = partitionToolCalls(calls);
+  assert.equal(readCalls.length, 1);
+  assert.equal(writeCalls.length, 2);
+
+  const blocked = buildBlockedWriteLogs(writeCalls);
+  assert.equal(blocked.length, 2);
+  assert.ok(blocked.every((b) => !b.ok && b.kind === 'write' && b.summary.includes('仅读取')));
+  assert.ok(buildUserRejectedLogs()[0].summary.includes('拒绝'));
+
+  const proj = mergeCreativeProject({ ...DEFAULT_CREATIVE_PROJECT, ironRules: '原始铁律' });
+  const prev = buildDryRunPreview(proj, writeCalls);
+  assert.equal(prev.writeCount, 2);
+  assert.ok(prev.changedLabels.includes('大纲铁律'));
+  assert.ok(prev.items[0].detail.includes('权限测试铁律'));
+  assert.equal(proj.ironRules, '原始铁律', '预演绝不能改动传入的项目对象');
 });

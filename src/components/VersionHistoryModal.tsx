@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { X, History, Pin, Trash2, RotateCcw, Download, Plus, GitCompare, FileText } from 'lucide-react';
 import type { CreativeProject } from '@/types/creative';
 import {
-  SECTION_LABELS, SNAPSHOT_REASON_LABELS, buildSnapshotDiffs,
+  SECTION_LABELS, SNAPSHOT_REASON_LABELS, SNAPSHOT_SECTIONS, buildSnapshotDiffs,
   type BookVersionSnapshot, type SnapshotReason, type SnapshotSectionKey,
 } from '@/lib/versions';
 import { collapseDiffLines, type DiffLine } from '@/lib/diff';
@@ -121,7 +121,7 @@ export const VersionHistoryModal: React.FC<Props> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-b border-[#d1aa5e]/15 bg-[#0c1917] px-5 py-3 text-xs text-[#bfb399]">
-          <span>说明：快照保存骨架、铁律、边界线、世界观、初稿/修改稿等 34 个内容区块；<strong className="text-[#e8c77e]">AI 工具每次改稿前、恢复旧版本前、导入备份前都会自动备份</strong>。回滚不会动你的 AI 对话记录和抽牌档案。</span>
+          <span>说明：快照保存骨架、铁律、边界线、世界观、章节列表、初稿/修改稿等 {SNAPSHOT_SECTIONS.length} 个内容区块；<strong className="text-[#e8c77e]">AI 工具每次改稿前、恢复旧版本前、导入备份前都会自动备份</strong>。回滚不会动你的 AI 对话记录和抽牌档案。</span>
         </div>
 
         {/* Body */}

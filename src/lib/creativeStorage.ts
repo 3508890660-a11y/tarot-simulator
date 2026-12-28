@@ -1,15 +1,17 @@
 import type { CreativeProject } from '@/types/creative';
 import { DEFAULT_CREATIVE_PROJECT } from '@/types/creative';
 import { inferWorldMode } from './worldDimensions';
+import { reconcileChapters, CHAPTER_STATUS_META } from './chapters';
 
-/** 对 localStorage 或导入 JSON 做字段兜底合并，防止缺失字段/类型不符导致页面崩溃 */
+/** 对 localStorage、IndexedDB 或导入 JSON 做字段兜底合并，防止缺失字段/类型不符导致页面崩溃 */
 export function mergeCreativeProject(raw: unknown): CreativeProject {
-  if (!raw || typeof raw !== 'object') return { ...DEFAULT_CREATIVE_PROJECT };
-  const r = raw as Record<string, unknown>;
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const str = (k: keyof CreativeProject, fallback = '') => (typeof r[k] === 'string' ? (r[k] as string) : (fallback || (DEFAULT_CREATIVE_PROJECT[k] as string) || ''));
   const num = (k: keyof CreativeProject, fallback: number) => (typeof r[k] === 'number' && Number.isFinite(r[k] as number) ? (r[k] as number) : fallback);
 
-  return {
+  const base: CreativeProject = {
+    chapters: [],
+    activeChapterId: '',
     bookTitle: str('bookTitle'),
     volumeUnit: str('volumeUnit', '第二卷'),
     povCharacter: str('povCharacter'),
@@ -145,6 +147,8 @@ export function mergeCreativeProject(raw: unknown): CreativeProject {
         })
       : [],
   };
+  const { chapters, activeChapterId } = reconcileChapters(r.chapters, r.activeChapterId, base);
+  return { ...base, chapters, activeChapterId };
 }
 
 export function formatProjectLedgerMarkdown(project: CreativeProject): string {
@@ -154,6 +158,12 @@ export function formatProjectLedgerMarkdown(project: CreativeProject): string {
     `导出时间：${new Date().toLocaleString('zh-CN')}`,
     '',
     ...draftNotesLedgerSections(project),
+    ...(project.chapters && project.chapters.length > 1 ? [
+      '## 〇、章节进度总览', '',
+      `当前编辑：第 ${project.chapterNum} 章｜共 ${project.chapters.length} 章`, '',
+      ...project.chapters.map((c, i) => `${i + 1}. 第${c.num}章${c.title ? `《${c.title}》` : ''} [${CHAPTER_STATUS_META[c.status].label}] 任务：${c.task || '（未填）'}｜字数：${(c.draftEdited.trim() || c.draftInitial.trim()).length}`),
+      '',
+    ] : []),
     ...worldLedgerSections(project),
     ...(project.premiseSummary.trim() ? ['## 〇之一、全书立项定稿骨架', '', project.premiseSummary.trim(), ''] : []),
     ...((project.premiseNotes || '').trim() ? ['## 〇之一附、开题前期准备笔记（未锁定）', '', (project.premiseNotes || '').trim(), ''] : []),
