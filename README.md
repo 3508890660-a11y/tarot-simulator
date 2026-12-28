@@ -23,8 +23,11 @@ npm run dev           # 开发预览（支持 --host / --port 参数透传）
 npm run build         # 生产构建输出至 dist/（自动同步牌面插画清单）
 npm run preview       # 本地预览生产构建
 npm run pack:release  # 打包含启动脚本、README 与 CHANGELOG 的发布 zip 到 release/
-npm test              # 25 项纯函数单元测试（零新增依赖，复用 esbuild + Node 内置 node:test）
-npm run test:e2e      # 串跑六组跨平台无头 Chrome E2E 共 23 组场景（需先 npm run build；需 Node ≥ 22 与 Chrome/Chromium/Edge，可用 CHROME_PATH 指定浏览器；零真实 API 与搜索额度消耗）
+npm test              # 27 项单元测试（纯函数 + 局域网同步桥本地 HTTP 集成测试）
+npm run build:mobile # 原生壳专用扁平前端构建输出至 dist-mobile/
+npm run cap:sync     # 构建 dist-mobile 并同步进 android/ 原生壳工程
+npm run test:e2e      # 串跑七组跨平台无头 Chrome E2E 共 27 组场景（需先 npm run build；需 Node ≥ 22 与 Chrome/Chromium/Edge，可用 CHROME_PATH 指定浏览器；零真实 API 与搜索额度消耗）
+npm run test:e2e:mobile  # 单独跑手机端五模块 + 手机/电脑双向同步互通 E2E
 ```
 
 ### 使用发布包（无需 Node 环境也可运行）
@@ -38,6 +41,46 @@ npm run test:e2e      # 串跑六组跨平台无头 Chrome E2E 共 23 组场景�
 - `VERSION.txt`：版本号与构建时间
 
 > 请勿直接用 `file://` 双击打开 `index.html`（浏览器会拦截 ES 模块加载），请使用上述启动脚本访问本地 HTTP 地址（默认 `http://127.0.0.1:8080/`，占用时自动顺延端口）。
+
+---
+
+## 手机端与电脑互通（v0.21.0）
+
+星谕塔罗现在提供与 Web 端数据 100% 互通的手机端：**手机移动 Web App / PWA**（立即可用）与 **Android 原生壳源码工程**（Capacitor 7，可在配好 JDK/SDK 的电脑上编译 APK）。
+
+### 1. 手机端访问方式（推荐：同一 Wi-Fi 零配置）
+1. 电脑上通过 `npm run dev` 或发布包 `start.bat` / `start.sh`（`start-server.mjs`）启动应用（两者均已监听局域网 `0.0.0.0` 并挂载 `/api/mobile-sync` 同步桥）。
+2. 在电脑 Web 端右上角点击 **「保存状态」徽标**，展开底部的 **「与手机端互传」面板**，用手机相机/微信扫一扫里面的二维码；或手机连同一 Wi-Fi 直接输入启动终端打印的 `http://192.168.x.x:<端口>/mobile/` 地址。
+3. 手机浏览器菜单选 **「添加到主屏幕」** 后可作为独立 PWA 图标全屏启动。手机端拥有独立的抽牌会话，不与电脑桌面正在抽的牌局互相覆盖。
+4. 若手机页面不是从电脑的局域网地址打开的（例如用别的静态托管访问 `/mobile/`，或 Capacitor 原生 App 内），在底部 **「互通」Tab → 「电脑同步服务器地址」** 里手填电脑地址（如 `192.168.1.20:3000`，无需带 `/mobile/` 后缀，会自动规范化）。
+
+### 2. 手机端包含的五个模块
+- **占卜**：牌阵库（25 种内置 + 自定义牌阵编辑器）、牌堆（大小混合 / 仅大阿卡纳 / 仅小阿卡纳）、逆位概率滑块与纯随机开关、抽牌/翻牌/整体解读、AI 解析牌阵、自动归档到占卜记录与抽牌档案。
+- **创作**：多书书架管理（新建/切换/重命名/删除），定稿骨架、铁律与边界线、世界观（现实/架空双模式 + 七维笔记）、角色卡、章节初稿与抽牌档案查看编辑，支持手动版本快照与外部账本导出。
+- **牌库**：78 张韦特牌搜索、正逆位牌意切换查看。
+- **记录**：历史牌局回看、事后反馈与应验状态复盘（刷新持久保留）、筛选与复盘集导出、一键载入回牌桌。
+- **互通**：局域网互拉互推、备份 JSON 文件导出/系统分享/导入、粘贴 JSON 文本恢复、同步前安全快照一键回滚。
+
+手机右上角同样提供 **AI 对话侧边栏**（复用多线程与工具权限体系）与 **API 直连设置**（密钥仅保存在本机浏览器存储，与电脑端各自配置）。
+
+### 3. 三种数据互通方式
+1. **局域网双向信箱互推（实时、免文件传输）**：
+   - **电脑 → 手机**：电脑在「保存状态 → 与手机端互传」点 **「推送给手机」**；手机在「互通」Tab 点 **「从电脑拉取到手机」**，弹出预览摘要后点「确认覆盖导入」。覆盖前手机会自动留存「同步前安全快照」与版本快照，反悔可一键回滚。
+   - **手机 → 电脑**：手机在「互通」Tab 点 **「推送手机数据给电脑」**；电脑在「保存状态」弹窗点击出现的 **「接收手机数据」** 确认接收。电脑原有「导入前全书架自动存版本快照」保护会自动执行。
+   - 两个方向的信箱互相独立，任何一方推送都不会静默篡改对方数据。同步文件只存在电脑本地磁盘（发布包目录 `sync-data/`），不经过公网服务器。
+2. **全量备份 JSON 文件 / 系统分享**：手机「互通」Tab 可导出与电脑完全一致的备份文件（或调起系统分享发到电脑/聊天软件），在对方「从备份恢复 / 导入备份文件」选择即可。
+3. **粘贴备份 JSON 文本**：在「互通」Tab 展开「粘贴备份 JSON 文本导入」，粘贴从微信/QQ 复制的完整备份文本，一键解析预览并恢复——不依赖同一 Wi-Fi，适合出差在外与家里的电脑互传。
+
+### 4. Android 原生壳工程（Capacitor 7）与 APK 编译
+- 原生壳复用同一套 `src/mobile/` 与底层 `src/lib` 数据层；原生工程 `android/` 通过 `npx cap add android` 生成（默认已被根 `.gitignore` 忽略，独立源码包中已附带完整 `android/` 与预同步网页资源）。
+- 仓库提供命令：
+  ```bash
+  npm run build:mobile   # 生成 dist-mobile/index.html（扁平结构 + 相对路径资源）
+  npm run cap:sync       # 先 build:mobile 再 npx cap sync android 同步进原生工程
+  ```
+- 若从源码自行生成原生目录：首次需 `npx cap add android`，然后执行 `npm run cap:sync`。
+- 编译 APK 的前置环境（参考 `android/variables.gradle`）：**JDK 21**（兼容 17~23）、**Android SDK Platform 35**（compileSdk/targetSdk = 35，minSdk = 23）与对应 Build Tools。配好后在 `android/` 目录执行 `./gradlew assembleDebug`（Windows 用 `gradlew.bat assembleDebug`）即可得到 `app/build/outputs/apk/debug/app-debug.apk`。
+- 原生壳内局域网互同步已配置 `android:usesCleartextTraffic="true"` 与 Capacitor `allowMixedContent: true`，请在「互通」页填电脑的 `http://局域网IP:端口` 地址；若电脑连不上，请检查 Windows 防火墙是否放行该端口的专用网络入站。
 
 ---
 
@@ -170,12 +213,17 @@ scripts/
   e2e-threads-offset.mjs   多聊天线程上下文隔离与 offset 两轮续读端到端验证
   e2e-zoom-websearch.mjs   牌布缩放适应屏幕与 AI 自主联网（本地搜索桩）端到端验证
   e2e-custom-review.mjs    自定义牌阵拖拽编辑/抽牌/AI 解析与事后复盘导出端到端验证（拦截非本机请求）
+  e2e-mobile-sync.mjs      手机五 Tab/抽牌复盘 + 3 隔离上下文双向同步与文本恢复端到端验证
   e2e-chrome.mjs      跨平台 Chrome/Chromium/Edge 探测、进程组启动与 Windows/POSIX 清理辅助
   check-tag-version.mjs Release 工作流标签版本与 package.json 一致性守卫脚本
   pack-release.mjs    纯 Node 打包发布 zip（自动包含 README.md、CHANGELOG.md、web-search-core.mjs）
   web-search-core.mjs 服务端搜索聚合代理（供 Vite dev 中间件与发布包 start-server.mjs 共用）
+  mobile-sync-core.mjs 手机↔电脑局域网双向信箱同步桥（CORS 放行 + 原子落盘，dev 与发布包共用）
   sync-art-manifest.mjs 同步可用牌面插画清单
   release/            发布包内附带的启动脚本与 README 模板
+mobile/               手机端独立入口 HTML、PWA manifest 与离线 Service Worker
+src/mobile/           手机端五模块界面（占卜/创作/牌库/记录/互通）与移动数据层
+capacitor.config.ts / vite.mobile.config.ts  Capacitor 原生壳配置与 dist-mobile 构建配置
 .github/workflows/   ci.yml（push/PR 自动类型检查+单测+构建+E2E）与 release.yml（v* 标签自动发 Release）
 CHANGELOG.md          版本更新日志
 ```
@@ -184,7 +232,7 @@ CHANGELOG.md          版本更新日志
 
 ### 1. 持续集成 CI（`.github/workflows/ci.yml`）
 - 触发时机：**每次 push（任意分支）**、pull request、或在 GitHub Actions 页手动 `workflow_dispatch`。同一分支新 push 自动取消上一次未跑完的 CI。
-- **硬门禁（失败判红）**：`npm ci` → `npx tsc --noEmit`（类型检查）→ `npm test`（25 项单测）→ `npm run build`（生产构建）→ `npm run test:e2e`（ubuntu-latest 上用预装 Chrome 跑 6 套共 23 组无头 E2E，全程 Mock SSE 与本地搜索桩，**不消耗任何真实 API / 搜索额度**，无需配置任何 secrets）。
+- **硬门禁（失败判红）**：`npm ci` → `npx tsc --noEmit`（类型检查）→ `npm test`（27 项单测）→ `npm run build`（生产构建）→ `npm run test:e2e`（ubuntu-latest 上用预装 Chrome 跑 7 套共 27 组无头 E2E，全程 Mock SSE 与本地搜索桩，**不消耗任何真实 API / 搜索额度**，无需配置任何 secrets）。
 - **非阻塞报告**：`npm run lint` 目前为 `continue-on-error: true`（因历史代码存有 58 个存量 ESLint 基线告警待逐步清理），会在运行记录里给出 warning 而不阻塞 push；清理完成后可改回硬门禁。
 
 ### 2. 推标签自动发 Release（`.github/workflows/release.yml`）

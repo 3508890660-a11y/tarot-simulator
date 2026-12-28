@@ -25,5 +25,8 @@ dist-ssr
 
 # Release archives & asset generation workspace
 /release/
+/dist-mobile/
+/sync-data/
+/android/
 release_info.json
 .art-preview/

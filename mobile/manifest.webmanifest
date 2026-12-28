@@ -1,0 +1,25 @@
+{
+  "name": "星谕塔罗 · 手机端",
+  "short_name": "星谕塔罗",
+  "description": "韦特塔罗手机抽牌、小说创作工作台与电脑 Web 端数据互通",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0e1f1c",
+  "theme_color": "#0e1f1c",
+  "icons": [
+    {
+      "src": "../mobile-icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "../mobile-icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

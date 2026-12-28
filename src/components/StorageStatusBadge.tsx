@@ -4,15 +4,18 @@ import {
   getStorageStatus, initPersistentStorage, refreshQuotaEstimate, retryStorageSave, subscribeStorageStatus,
 } from '@/lib/persistentStore';
 import { formatBytes, isQuotaCritical } from '@/lib/backup';
+import { MobileSyncPanel } from './MobileSyncPanel';
 
 interface Props {
   onExportFullBackup: () => void;
   /** 读取备份文件 JSON 文本并执行恢复，返回展示给用户的提示文案（失败抛出 Error） */
   onImportFullBackup?: (text: string) => string | Promise<string>;
+  /** 生成当前完整书架与记录的全量备份文本（用于直接推送给手机，不触发下载） */
+  onBuildFullBackupText?: () => string;
 }
 
 /** 顶栏「保存状态」徽标 + 下拉详情；当发生存储降级/失败时额外提供全局横幅 */
-export const StorageStatusBadge: React.FC<Props> = ({ onExportFullBackup, onImportFullBackup }) => {
+export const StorageStatusBadge: React.FC<Props> = ({ onExportFullBackup, onImportFullBackup, onBuildFullBackupText }) => {
   const status = useSyncExternalStore(subscribeStorageStatus, getStorageStatus);
   const [open, setOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -74,7 +77,7 @@ export const StorageStatusBadge: React.FC<Props> = ({ onExportFullBackup, onImpo
       </button>
 
       {open && (
-        <div className="absolute right-0 top-12 z-50 w-80 space-y-3 rounded-2xl border border-[#d1aa5e]/35 bg-[#10201d] p-4 text-xs text-[#d8ccb2] shadow-2xl">
+        <div className="absolute right-0 top-12 z-50 max-h-[calc(100vh-4rem)] w-[23rem] max-w-[calc(100vw-2rem)] space-y-3 overflow-y-auto rounded-2xl border border-[#d1aa5e]/35 bg-[#10201d] p-4 text-xs text-[#d8ccb2] shadow-2xl">
           <div className="flex items-center gap-2 font-semibold text-[#f3e4bf]">
             <Database size={14} className="text-[#8fd3c8]" /> 本地保存与防丢保护
           </div>
@@ -193,6 +196,10 @@ export const StorageStatusBadge: React.FC<Props> = ({ onExportFullBackup, onImpo
           )}
           {importMsg && (
             <p className={`rounded-lg px-2.5 py-2 text-[11px] leading-relaxed ${importError ? 'bg-[#e06c5b]/15 text-[#ffb4a8]' : 'bg-[#8fd3c8]/15 text-[#bfece2]'}`}>{importMsg}</p>
+          )}
+
+          {onBuildFullBackupText && onImportFullBackup && (
+            <MobileSyncPanel onBuildFullBackupText={onBuildFullBackupText} onImportFullBackup={onImportFullBackup} />
           )}
         </div>
       )}

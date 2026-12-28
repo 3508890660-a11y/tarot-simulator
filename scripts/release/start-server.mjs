@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { handleWebSearchApi, handleMcpProxyApi } from './web-search-core.mjs';
+import { handleMobileSyncApi, getLanAddresses } from './mobile-sync-core.mjs';;
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -28,12 +29,20 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/plain; charset=utf-8',
 };
 
 const server = http.createServer((req, res) => {
   try {
+    if ((req.url || '').startsWith('/api/mobile-sync')) {
+      Promise.resolve(handleMobileSyncApi(req, res, { dir: path.join(root, 'sync-data') })).catch((e) => {
+        if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: e?.message || String(e) }));
+      });
+      return;
+    }
     if ((req.url || '').startsWith('/api/web-search')) {
       handleWebSearchApi(req, res).catch((e) => {
         if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -49,7 +58,9 @@ const server = http.createServer((req, res) => {
       return;
     }
     const rawPath = decodeURIComponent((req.url || '/').split('?')[0]);
-    let filePath = path.resolve(root, '.' + (rawPath.endsWith('/') ? rawPath + 'index.html' : rawPath));
+    let filePath = rawPath === '/mobile' || rawPath === '/mobile/'
+      ? path.join(root, 'mobile', 'index.html')
+      : path.resolve(root, '.' + (rawPath.endsWith('/') ? rawPath + 'index.html' : rawPath));
     if (filePath !== root && !filePath.startsWith(root + path.sep)) {
       res.writeHead(403);
       res.end('Forbidden');
@@ -102,13 +113,16 @@ function tryListen(port) {
       process.exit(1);
     }
   });
-  server.listen(port, '127.0.0.1', () => {
+  server.listen(port, '0.0.0.0', () => {
     const actualPort = server.address().port;
     const url = `http://127.0.0.1:${actualPort}/`;
+    const lan = getLanAddresses();
     console.log('');
     console.log('  ================================================');
     console.log('   星谕塔罗已启动！');
-    console.log(`   浏览器访问：${url}`);
+    console.log(`   电脑 Web 端：${url}`);
+    for (const ip of lan) console.log(`   手机端（同一 Wi-Fi 访问）：http://${ip}:${actualPort}/mobile/`);
+    console.log('   Web 端右上角「保存状态」弹窗内可扫码打开并互推数据。');
     console.log('   保持此窗口开启即可使用，按 Ctrl+C 停止服务。');
     console.log('  ================================================');
     console.log(`LISTENING_URL=${url}`);

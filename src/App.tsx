@@ -293,11 +293,15 @@ export function App() {
     setTimeout(() => setAppNotice((cur) => (cur === msg ? '' : cur)), 4200);
   }, []);
 
+  const buildFullBackupText = useCallback(
+    () => serializeFullBackup({ shelf: mergeBookshelf(rawShelf), records, versions: versionsByBook, customSpreads }),
+    [rawShelf, records, versionsByBook, customSpreads],
+  );
+
   const exportFullBackup = useCallback(() => {
-    const text = serializeFullBackup({ shelf: mergeBookshelf(rawShelf), records, versions: versionsByBook, customSpreads });
-    downloadTextFile(text, `星谕塔罗全量备份-${new Date().toISOString().slice(0, 10)}.json`, 'application/json;charset=utf-8');
+    downloadTextFile(buildFullBackupText(), `星谕塔罗全量备份-${new Date().toISOString().slice(0, 10)}.json`, 'application/json;charset=utf-8');
     showAppNotice('全量备份已下载（含全部书籍、占卜记录、自定义牌阵与历史版本快照）');
-  }, [rawShelf, records, versionsByBook, customSpreads, showAppNotice]);
+  }, [buildFullBackupText, showAppNotice]);
 
   const handleImportFullBackup = useCallback((text: string): string => {
     const parsed = parseFullBackupText(text);
@@ -434,7 +438,7 @@ export function App() {
           </nav>
 
           <div className="flex items-center gap-2">
-          <StorageStatusBadge onExportFullBackup={exportFullBackup} onImportFullBackup={handleImportFullBackup} />
+          <StorageStatusBadge onExportFullBackup={exportFullBackup} onImportFullBackup={handleImportFullBackup} onBuildFullBackupText={buildFullBackupText} />
           <AiChatHeaderButton />
           <ApiHeaderButton />
           <button

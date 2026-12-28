@@ -640,3 +640,85 @@ test('Release 标签版本守卫脚本：匹配退出码 0、不一致或非 vX.
     assert.ok(existsSync(f), `发布模板文件应存在：${f}`);
   }
 });
+
+
+import { normalizeServerUrl, buildSyncApiUrl, qrSvgMarkup } from '../src/lib/syncBridge';
+// @ts-expect-error 纯 Node mjs 同步桥模块无 TS 声明
+import { createMobileSyncServer } from '../scripts/mobile-sync-core.mjs';
+import fsMod from 'node:fs';
+import osMod from 'node:os';
+import pathMod from 'node:path';
+import eventsMod from 'node:events';
+
+test('手机同步桥前端工具：地址规范化、API 拼接与二维码 SVG', () => {
+  assert.equal(normalizeServerUrl(''), '');
+  assert.equal(normalizeServerUrl('192.168.1.20:3000/mobile/'), 'http://192.168.1.20:3000');
+  assert.equal(normalizeServerUrl('https://192.168.1.20:8443/'), 'https://192.168.1.20:8443');
+  assert.equal(buildSyncApiUrl('', '/api/mobile-sync/info'), '/api/mobile-sync/info');
+  assert.equal(buildSyncApiUrl('192.168.1.20:3000', '/api/mobile-sync/push'), 'http://192.168.1.20:3000/api/mobile-sync/push');
+  const svg = qrSvgMarkup('http://192.168.1.20:3000/mobile/', 120);
+  assert.ok(svg.includes('<svg') && svg.includes('<path') && svg.includes('width="120"'));
+});
+
+test('局域网双向同步桥：双信箱独立、rev 自增、参数与结构校验、CORS 放行', async () => {
+  const dir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'astral-sync-test-'));
+  const server = createMobileSyncServer({ dir });
+  server.listen(0, '127.0.0.1');
+  await eventsMod.once(server, 'listening');
+  const addr = server.address() as { port: number };
+  const base = `http://127.0.0.1:${addr.port}`;
+
+  const mkBackup = (marker: string) => JSON.stringify({
+    format: 'astral-full-backup-v1',
+    shelf: { activeBookId: 'b1', books: [{ id: 'b1', createdAt: 't', updatedAt: 't', project: baseProject({ ironRules: marker }) }] },
+    records: [], versions: {},
+  });
+
+  try {
+    const info = await fetch(`${base}/api/mobile-sync/info`).then((r) => r.json()) as { ok: boolean; lanAddresses: string[]; boxes: Record<string, unknown> };
+    assert.equal(info.ok, true);
+    assert.ok(Array.isArray(info.lanAddresses));
+    assert.equal(info.boxes['web-to-mobile'], null);
+
+    // 空信箱拉取 404，且返回 CORS *
+    const emptyRes = await fetch(`${base}/api/mobile-sync/pull?box=web-to-mobile`);
+    assert.equal(emptyRes.status, 404);
+    assert.equal(emptyRes.headers.get('access-control-allow-origin'), '*');
+    assert.equal((await emptyRes.json() as { ok: boolean }).ok, false);
+
+    // OPTIONS 预检 204
+    const optRes = await fetch(`${base}/api/mobile-sync/push`, { method: 'OPTIONS' });
+    assert.equal(optRes.status, 204);
+
+    // 非法 box 400、坏 JSON 400、非法备份结构 400
+    const badBox = await fetch(`${base}/api/mobile-sync/push`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ box: 'hack', backupText: '{}' }) });
+    assert.equal(badBox.status, 400);
+    const badJson = await fetch(`${base}/api/mobile-sync/push`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: 'not-json{' });
+    assert.equal(badJson.status, 400);
+    const badStruct = await fetch(`${base}/api/mobile-sync/push`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ box: 'web-to-mobile', backupText: '{"hello":1}' }) });
+    assert.equal(badStruct.status, 400);
+
+    // 电脑 -> 手机 两次推送 rev 递增
+    const p1 = await fetch(`${base}/api/mobile-sync/push`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ box: 'web-to-mobile', backupText: mkBackup('电脑第一版'), fromLabel: '电脑A' }) }).then((r) => r.json()) as { ok: boolean; meta: { rev: number; fromLabel: string } };
+    assert.equal(p1.ok, true);
+    assert.equal(p1.meta.rev, 1);
+    assert.equal(p1.meta.fromLabel, '电脑A');
+
+    await fetch(`${base}/api/mobile-sync/push`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ box: 'web-to-mobile', backupText: mkBackup('电脑第二版') }) });
+    const pullW = await fetch(`${base}/api/mobile-sync/pull?box=web-to-mobile`).then((r) => r.json()) as { ok: boolean; meta: { rev: number }; backupText: string };
+    assert.equal(pullW.meta.rev, 2);
+    assert.ok(pullW.backupText.includes('电脑第二版'));
+
+    // 手机 -> 电脑 使用另一个信箱，互不污染
+    await fetch(`${base}/api/mobile-sync/push`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ box: 'mobile-to-web', backupText: mkBackup('手机回传版'), fromLabel: '手机端' }) });
+    const pullM = await fetch(`${base}/api/mobile-sync/pull?box=mobile-to-web`).then((r) => r.json()) as { meta: { rev: number }; backupText: string };
+    assert.equal(pullM.meta.rev, 1);
+    assert.ok(pullM.backupText.includes('手机回传版'));
+    const pullWAgain = await fetch(`${base}/api/mobile-sync/pull?box=web-to-mobile`).then((r) => r.json()) as { meta: { rev: number } };
+    assert.equal(pullWAgain.meta.rev, 2, '手机推送绝不能覆盖电脑→手机信箱');
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fsMod.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});

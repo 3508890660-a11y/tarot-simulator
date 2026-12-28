@@ -124,6 +124,7 @@ try {
   const readNorm = (name) => fs.readFileSync(path.join(relSrc, name), 'utf8').replace(/\r?\n/g, '\n');
   fs.writeFileSync(path.join(appDir, 'start-server.mjs'), readNorm('start-server.mjs'), 'utf8');
   fs.writeFileSync(path.join(appDir, 'web-search-core.mjs'), fs.readFileSync(path.join(root, 'scripts', 'web-search-core.mjs'), 'utf8').replace(/\r?\n/g, '\n'), 'utf8');
+  fs.writeFileSync(path.join(appDir, 'mobile-sync-core.mjs'), fs.readFileSync(path.join(root, 'scripts', 'mobile-sync-core.mjs'), 'utf8').replace(/\r?\n/g, '\n'), 'utf8');
   fs.writeFileSync(path.join(appDir, 'start.bat'), readNorm('start.bat').replace(/\n/g, '\r\n'), 'utf8');
   fs.writeFileSync(path.join(appDir, 'start.sh'), readNorm('start.sh'), 'utf8');
   fs.writeFileSync(path.join(appDir, 'README.md'), readNorm('README.md'), 'utf8');
