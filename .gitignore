@@ -24,6 +24,6 @@ dist-ssr
 *.sw?
 
 # Release archives & asset generation workspace
-release/
+/release/
 release_info.json
 .art-preview/

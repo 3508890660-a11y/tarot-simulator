@@ -620,7 +620,7 @@ test('全量备份兼容自定义牌阵，旧备份文件恢复不清空现有�
 });
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync as readFsSync } from 'node:fs';
+import { readFileSync as readFsSync, existsSync } from 'node:fs';
 
 test('Release 标签版本守卫脚本：匹配退出码 0、不一致或非 vX.Y.Z 退出码 1（项17）', () => {
   const pkgVersion = JSON.parse(readFsSync('package.json', 'utf-8')).version as string;
@@ -634,5 +634,9 @@ test('Release 标签版本守卫脚本：匹配退出码 0、不一致或非 vX.
       code = (e as { status?: number }).status || -1;
     }
     assert.equal(code, 1, `标签 ${badTag} 应退出码 1，实际 ${code}`);
+  }
+  // 发布模板脚本必须存在且已被 git 追踪，防止 CI 全新 checkout 打包缺文件
+  for (const f of ['scripts/release/start-server.mjs', 'scripts/release/start.bat', 'scripts/release/start.sh', 'scripts/release/README.md']) {
+    assert.ok(existsSync(f), `发布模板文件应存在：${f}`);
   }
 });

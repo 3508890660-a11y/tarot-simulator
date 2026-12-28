@@ -6,6 +6,10 @@
 
 ## v0.20.0（2026-12-28）—— GitHub Actions CI 与自动 Release + 首屏拆包与大文件拆分
 
+### 0. 发布包打包前置修复（CI 首轮实跑发现）
+- **修复 `scripts/release/` 启动模板未入库导致云端打包失败**：原 `.gitignore` 中未锚定根目录的 `release/` 规则同时忽略了子目录 `scripts/release/`，使 `start.bat` / `start.sh` / `start-server.mjs` / 模板 README 从未提交到仓库，本地打包正常但 GitHub Actions 全新 checkout 后执行 `pack-release` 报缺文件。现改为 `/release/`（仅忽略仓库根目录的发布压缩包产物），并将 `scripts/release/` 下 4 个模板文件正式纳入 Git 追踪，同时加入单测存在性校验防再犯。
+- `ci.yml` 的 `push` 触发限定为分支推送（`branches: ['**']`），推送 `v*` 标签时只运行 Release 工作流，不再重复跑一遍 CI。
+
 ### 1. GitHub Actions CI 自动检查（项16）
 - 新增 `.github/workflows/ci.yml`：在**每次 push（任意分支）、pull request 及手动 workflow_dispatch** 时于 `ubuntu-latest`（Node 22.x，带 npm lockfile 缓存）自动执行。
 - **硬门禁步骤（失败即拦截合并/提示红叉）**：`npm ci` → `npx tsc --noEmit` → `npm test`（25 项单元测试）→ `npm run build`（生产构建）→ `npm run test:e2e`（无头 Chrome 6 套共 23 组 E2E，全部 Mock SSE / 本地搜索桩，零真实 API 与搜索额度消耗）。
