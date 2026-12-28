@@ -2,7 +2,8 @@ import type { BookshelfState } from './bookshelf';
 import { mergeBookshelf } from './bookshelf';
 import type { BookVersionSnapshot } from './versions';
 import { sanitizeVersionMap } from './versions';
-import type { ReadingRecord } from '@/types/tarot';
+import type { ReadingRecord, SpreadDef } from '@/types/tarot';
+import { sanitizeCustomSpreads } from './customSpreads';
 
 export interface FullDataBackup {
   format: 'astral-full-backup-v1';
@@ -10,12 +11,14 @@ export interface FullDataBackup {
   shelf: BookshelfState;
   records: ReadingRecord[];
   versions: Record<string, BookVersionSnapshot[]>;
+  customSpreads?: SpreadDef[];
 }
 
 export interface ParsedFullBackup {
   shelf: BookshelfState;
   records: ReadingRecord[] | null; // null 表示备份文件不含记录，调用方不应清空现有记录
   versions: Record<string, BookVersionSnapshot[]> | null;
+  customSpreads: SpreadDef[] | null; // null 表示备份不含自定义牌阵，恢复时不覆盖现有自定义牌阵
   kind: 'full' | 'shelf';
 }
 
@@ -26,6 +29,7 @@ export function serializeFullBackup(data: Omit<FullDataBackup, 'format' | 'expor
     shelf: mergeBookshelf(data.shelf),
     records: Array.isArray(data.records) ? data.records : [],
     versions: sanitizeVersionMap(data.versions),
+    ...(Array.isArray(data.customSpreads) ? { customSpreads: sanitizeCustomSpreads(data.customSpreads) } : {}),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -47,12 +51,13 @@ export function parseFullBackupText(text: string): ParsedFullBackup {
       shelf: mergeBookshelf(obj.shelf),
       records: Array.isArray(obj.records) ? obj.records.filter((r) => r && typeof r === 'object' && typeof (r as ReadingRecord).id === 'string') as ReadingRecord[] : [],
       versions: obj.versions ? sanitizeVersionMap(obj.versions) : {},
+      customSpreads: Array.isArray(obj.customSpreads) ? sanitizeCustomSpreads(obj.customSpreads) : null,
       kind: 'full',
     };
   }
   if (Array.isArray(obj.books)) {
     const shelf = mergeBookshelf({ activeBookId: obj.activeBookId, books: obj.books });
-    return { shelf, records: null, versions: null, kind: 'shelf' };
+    return { shelf, records: null, versions: null, customSpreads: null, kind: 'shelf' };
   }
   throw new Error('不是星谕全量备份或书架备份文件');
 }

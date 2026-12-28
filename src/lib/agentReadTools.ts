@@ -8,7 +8,7 @@ import type { CreativeProject, ClueTrack } from '@/types/creative';
 import { CHAPTER_STATUS_META } from './chapters';
 import type { LiveTableSnapshot, ReadingRecord } from '@/types/tarot';
 import { ALL_CARDS, CARD_BY_ID } from '@/data/cards';
-import { SPREADS, TOPICS, getSpread } from '@/data/spreads';
+import { TOPICS, getSpread, getAllSpreads } from '@/data/spreads';
 import { getWorldDimensions } from './worldDimensions';
 import { getArchetype } from '@/data/archetypes';
 import type { ToolCallSpec, ToolRunLog } from './agentTools';
@@ -463,7 +463,7 @@ export function buildWorkspaceIndex(project: CreativeProject, ctx: ReadToolConte
     lines.push('占卜历史记录：当前 0 条');
   }
 
-  lines.push('提示：塔罗牌库 78 张牌可用 read_card_library 检索，25 种牌阵结构可用 read_spread_library 查询。');
+  lines.push('提示：塔罗牌库 78 张牌可用 read_card_library 检索，内置牌阵与自定义「我的牌阵」结构可用 read_spread_library 查询。');
   return lines.join('\n');
 }
 
@@ -659,7 +659,7 @@ export function executeReadTool(call: ToolCallSpec, activeProject: CreativeProje
       const sp = getSpread(r.spreadId);
       if (sid && !(r.spreadId === sid || sp.name.includes(sid))) return false;
       if (!kw) return true;
-      const hay = `${sp.name} ${r.question} ${r.optionA || ''} ${r.optionB || ''} ${r.optionC || ''} ${r.aiReading || ''} ${formatCardsInline(r.spreadId, r.cards.map((c) => ({ ...c, revealed: true })))}`.toLowerCase();
+      const hay = `${sp.name} ${r.question} ${r.optionA || ''} ${r.optionB || ''} ${r.optionC || ''} ${r.aiReading || ''} ${r.feedback || ''} ${formatCardsInline(r.spreadId, r.cards.map((c) => ({ ...c, revealed: true })))}`.toLowerCase();
       return hay.includes(kw);
     });
 
@@ -679,6 +679,7 @@ export function executeReadTool(call: ToolCallSpec, activeProject: CreativeProje
         `主题：${topicName}${r.question.trim() ? `｜问题：${r.question.trim()}` : ''}${r.optionA || r.optionB ? `\n选项：A = ${r.optionA || '选项 A'}；B = ${r.optionB || '选项 B'}${r.spreadId === 'triChoice' ? `；C = ${r.optionC || '选项 C'}` : ''}` : ''}`,
         `牌面（共 ${r.cards.length} 张，正逆以抽取记录为准）：${formatCardsInline(r.spreadId, r.cards.map((c) => ({ ...c, revealed: true })))}`,
       ];
+      if (r.feedback?.trim() || r.feedbackStatus) parts.push(`事后复盘（应验反馈）：${r.feedback?.trim() || '（未填文字，已标记状态）'}${r.feedbackStatus ? `［状态：${r.feedbackStatus}］` : ''}`);
       if (includeAi && r.aiReading?.trim()) parts.push(`AI 深度解析原文：\n${r.aiReading.trim()}`);
       else if (r.aiReading?.trim()) parts.push('（本条存有 AI 深度解析；当前 includeAiReading=false 未附全文，需要时可指定该条附近的关键词再读一次）');
       const block = parts.join('\n');
@@ -736,10 +737,11 @@ export function executeReadTool(call: ToolCallSpec, activeProject: CreativeProje
   }
 
   if (name === 'read_spread_library') {
+    const allSpreads = getAllSpreads();
     const q = str(a.spreadId || a.spread || a.query || a.name || a.id).toLowerCase();
     if (q) {
-      const exact = SPREADS.find((s) => s.id.toLowerCase() === q || s.name.toLowerCase() === q);
-      const list = exact ? [exact] : SPREADS.filter((s) => s.id.toLowerCase().includes(q) || s.name.toLowerCase().includes(q) || s.name.replace(/\s+/g, '').includes(q));
+      const exact = allSpreads.find((s) => s.id.toLowerCase() === q || s.name.toLowerCase() === q);
+      const list = exact ? [exact] : allSpreads.filter((s) => s.id.toLowerCase().includes(q) || s.name.toLowerCase().includes(q) || s.name.replace(/\s+/g, '').includes(q));
       if (list.length) {
         const shown = list.slice(0, 4);
         const blocks = shown.map((sp) => [
@@ -750,8 +752,8 @@ export function executeReadTool(call: ToolCallSpec, activeProject: CreativeProje
         return makeLog(name, true, `查询牌阵结构（${shown.length} 个）`, blocks.join('\n\n') + (list.length > 4 ? `\n\n（还有 ${list.length - 4} 个相近牌阵未展开，可指定更准确名称）` : ''));
       }
     }
-    const catalog = SPREADS.map((s) => `- spreadId: ${s.id}｜${s.name}｜${s.categoryLabel}｜${s.positions.length}张｜${s.bestFor}`).join('\n');
-    return makeLog(name, true, '读取 25 种牌阵目录', `全部 ${SPREADS.length} 种牌阵目录（把精确 spreadId 或名称作为 query 再调用本工具可拿到每个牌位的详细含义）：\n${catalog}${q ? `\n\n（注：刚才没有找到与「${q}」匹配的牌阵，故返回完整目录供选择）` : ''}`);
+    const catalog = allSpreads.map((s) => `- spreadId: ${s.id}｜${s.name}｜${s.categoryLabel}｜${s.positions.length}张｜${s.bestFor}`).join('\n');
+    return makeLog(name, true, `读取 ${allSpreads.length} 种牌阵目录`, `全部 ${allSpreads.length} 种牌阵目录（内置 25 种 + 我的自定义牌阵；把精确 spreadId 或名称作为 query 再调用本工具可拿到每个牌位的详细含义）：\n${catalog}${q ? `\n\n（注：刚才没有找到与「${q}」匹配的牌阵，故返回完整目录供选择）` : ''}`);
   }
 
   return makeLog(name, false, '未知读取工具', `没有名为 ${name} 的只读工具。`);
@@ -779,7 +781,7 @@ R3. read_table_state — 读取占卜牌桌当前实时状态。args: {"includeM
    能读到：当前是日常占卜还是小说创作模式、牌阵名、主题与问题、选项定义、牌堆与逆位设置、每个牌位抽到了什么牌与正逆位、当前已生成的 AI 解析文本。
 R4. read_history_records — 检索「占卜记录」里的历史牌局（含过去保存的 AI 解析）。args: {"limit": 默认5最大20, "keyword": "可选：按问题/牌阵/牌名/解析文字模糊筛选", "spreadId": "可选：按牌阵筛选", "includeAiReading": true(只想先扫目录省 token 可设 false)}
 R5. read_card_library — 检索 78 张韦特塔罗牌库。args: {"query": "牌名或关键词如 月亮 / 限制", "suit": "可选 major/wands/cups/swords/pentacles 或中文花色", "limit": 默认6最大20, "detail": "brief(默认，关键词+建议+原型提示) 或 full(完整正逆位牌意正文)"}
-R6. read_spread_library — 查询牌阵库结构。args: {"query": "可选：牌阵 id 或名称；不填返回全部 25 种牌阵目录"}。可用来确认 navigate 工具可用的 spreadId 与牌位含义。
+R6. read_spread_library — 查询牌阵库结构（内置 25 种 + 用户保存的自定义「我的牌阵」）。args: {"query": "可选：牌阵 id 或名称；不填返回全部牌阵目录"}。可用来确认 navigate 工具可用的 spreadId（含 custom_ 开头的自定义牌阵 id）与牌位含义。
 
 按需读取策略（重要）：
 - 需要哪块读哪块，不要一上来就把 draftAll、全部历史、整副牌库无差别拉全；比如用户问「我这章伏笔有没有漏」，先读 clues + chapterPlan + 相关前文，而不是把全部项目倒出来。

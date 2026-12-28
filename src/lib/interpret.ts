@@ -1,4 +1,4 @@
-import type { DrawnCard, ElementType, SpreadDef, TopicId } from '@/types/tarot';
+import type { DrawnCard, ElementType, FeedbackStatus, SpreadDef, TopicId } from '@/types/tarot';
 import { CARD_BY_ID, getTopicInsight, TOPIC_ANGLES } from '@/data/cards';
 import { TOPICS } from '@/data/spreads';
 
@@ -27,6 +27,9 @@ export interface ReadingInput {
   optionB?: string;
   optionC?: string;
   aiReading?: string;
+  feedback?: string;
+  feedbackStatus?: FeedbackStatus;
+  feedbackAt?: string;
 }
 
 export function buildOverallReading({ spread, cards, topic, question, optionA = '选项 A', optionB = '选项 B', optionC = '选项 C' }: ReadingInput): string[] {
@@ -228,6 +231,16 @@ export function formatReadingMarkdown(input: ReadingInput): string {
             .replace(/^#### /, '##### ')
             .replace(/^### /, '#### ')
             .replace(/^## /, '### ')),
+          '',
+        ]
+      : []),
+    ...(input.feedback?.trim() || input.feedbackStatus
+      ? [
+          '## 事后复盘与应验笔记',
+          '',
+          `- 应验标记：${input.feedbackStatus === 'watching' ? '观察中' : input.feedbackStatus === 'partial' ? '部分应验' : input.feedbackStatus === 'hit' ? '应验' : input.feedbackStatus === 'miss' ? '未应验' : '未标记状态'}${input.feedbackAt ? `（更新于 ${new Date(input.feedbackAt).toLocaleString('zh-CN', { hour12: false })}）` : ''}`,
+          '',
+          input.feedback?.trim() || '（未填写文字反馈）',
           '',
         ]
       : []),

@@ -405,6 +405,11 @@ export const SpreadBoard: React.FC<BoardProps> = ({
             {P.map((p) => <div key={p.id} className="w-full max-w-[110px]">{slot(p.id)}</div>)}
           </div>
         )}
+        {spread.layoutKind === 'custom' && (
+          <div className={`mx-auto grid items-start justify-items-center gap-x-3 gap-y-5 ${P.length === 1 ? 'max-w-[180px] grid-cols-1' : P.length === 2 ? 'max-w-xs grid-cols-2' : 'max-w-md grid-cols-2 sm:grid-cols-3'}`}>
+            {P.map((p) => <div key={p.id} className="w-full max-w-[120px]">{slot(p.id)}</div>)}
+          </div>
+        )}
       </div>
 
       {phase === 'drawing' && (

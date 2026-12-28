@@ -6,7 +6,7 @@
  */
 import type { CreativeProject, CreativeStage, ClueStatus, LockKind } from '../types/creative';
 import { resolveWorldDimKey } from './worldDimensions';
-import { SPREADS } from '../data/spreads';
+import { getAllSpreads } from '../data/spreads';
 import { isReadToolName, executeReadTool, READ_TOOLS_PROMPT, type ReadToolContext } from './agentReadTools';
 import { addChapter, switchChapter, updateChapterMeta } from './chapters';
 import { upsertCharactersBatch, deleteCharacter } from './characters';
@@ -358,7 +358,7 @@ export function executeProjectTools(
         if (a.mode === 'creation' || a.mode === 'fortune') { cmd.mode = a.mode; descParts.push(a.mode === 'creation' ? '小说创作模式' : '日常占卜模式'); }
         if (a.spreadId && typeof a.spreadId === 'string') {
           const rawSpread: string = a.spreadId;
-          const foundSpread = SPREADS.find((sp) => sp.id === rawSpread || sp.name === rawSpread || sp.name.includes(rawSpread));
+          const foundSpread = getAllSpreads().find((sp) => sp.id === rawSpread || sp.name === rawSpread || sp.name.includes(rawSpread));
           if (foundSpread) { cmd.spreadId = foundSpread.id; descParts.push(`牌阵「${foundSpread.name}」`); }
           else { logs.push({ name, ok: false, summary: '未找到该牌阵', result: `没有找到名为「${rawSpread}」的牌阵，请用牌阵 id（如 premise / qicheng / worldbuilding / three）` }); continue; }
         }

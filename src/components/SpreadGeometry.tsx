@@ -229,6 +229,10 @@ export function getGeometrySegments(spread: SpreadDef): GeoSegment[] {
       return segs;
     }
     case 'single':
+    case 'custom': {
+      const list = spread.positions;
+      return list.slice(0, -1).map((p, i) => seg(p.id, list[i + 1].id, { dashed: true, opacity: 0.32, width: 1.2 }));
+    }
     default:
       return [];
   }

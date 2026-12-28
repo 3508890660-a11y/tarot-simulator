@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Sparkles, Shuffle, Layers, Wand2, RotateCcw, RotateCw, Copy, Download, Save, BookOpen,
-  Volume2, VolumeX, Scissors, Check, ChevronLeft, ChevronRight, LayoutGrid,
+  Volume2, VolumeX, Scissors, Check, ChevronLeft, ChevronRight, LayoutGrid, PenLine,
 } from 'lucide-react';
 import type { LiveTableSnapshot, DeckPool, DrawnCard, ReadingRecord, SpreadId, TopicId } from '@/types/tarot';
 import type { CreativeProject, CreativeStage, DrawArchiveItem, TableMode } from '@/types/creative';
@@ -9,7 +9,10 @@ import type { BookShelfBundle } from '@/lib/bookshelf';
 import type { StudioTab } from './CreativeStudio';
 import { BookSwitcher } from './BookSwitcher';
 import { ALL_CARDS, CARD_BY_ID } from '@/data/cards';
-import { SPREADS, TOPICS, getSpread } from '@/data/spreads';
+import { SPREADS, TOPICS, getSpread, findSpread, setCustomSpreadsRegistry } from '@/data/spreads';
+import { CustomSpreadEditorModal } from './CustomSpreadEditorModal';
+import { createBlankCustomSpread, generateCustomSpreadId, isCustomSpreadId, sanitizeCustomSpread, toCustomSpread, uniqueCustomName } from '@/lib/customSpreads';
+import type { SpreadDef } from '@/types/tarot';
 import { makeId, randomInt, rollReversed, rollPureReversed, shuffle } from '@/lib/random';
 import { playCardSound } from '@/lib/sound';
 import { buildOverallReading, formatReadingMarkdown } from '@/lib/interpret';
@@ -32,7 +35,7 @@ type Phase = 'idle' | 'shuffling' | 'drawing';
 
 function buildTableSessionOpts(deckPool: DeckPool): TableSanitizeOptions {
   return {
-    positionIdsFor: (id) => SPREADS.find((s) => s.id === id)?.positions.map((p) => p.id) ?? null,
+    positionIdsFor: (id) => findSpread(id)?.positions.map((p) => p.id) ?? null,
     availablePool: shuffle(poolCardIds(deckPool)),
     defaultSessionId: makeId(),
     defaultDate: new Date().toISOString(),
@@ -67,6 +70,9 @@ interface Props {
   onLiveStateChange?: (snap: LiveTableSnapshot) => void;
   onOpenStudioTab?: (tab: StudioTab) => void;
   onArchiveDraw?: (item: DrawArchiveItem) => void;
+  customSpreads: SpreadDef[];
+  onSaveCustomSpread: (sp: SpreadDef) => void;
+  onDeleteCustomSpread: (id: string) => void;
 }
 
 export function poolCardIds(pool: DeckPool): number[] {
@@ -129,7 +135,11 @@ export const ReadingTable: React.FC<Props> = ({
   onLiveStateChange,
   onOpenStudioTab,
   onArchiveDraw,
+  customSpreads,
+  onSaveCustomSpread,
+  onDeleteCustomSpread,
 }) => {
+  const allSpreads = useMemo(() => [...customSpreads, ...SPREADS], [customSpreads]);
   const [spreadId, setSpreadId] = useLocalStorage<SpreadId>('astral-spread-id', 'three');
   const [reversedRatio, setReversedRatio] = useLocalStorage<number>('astral-reversed-ratio', 35);
   const [reversedRandom, setReversedRandom] = useLocalStorage<boolean>('astral-reversed-random', false);
@@ -161,7 +171,7 @@ export const ReadingTable: React.FC<Props> = ({
   const noticeTimer = useRef<number | null>(null);
   const archivedSigRef = useRef('');
 
-  const spread = useMemo(() => getSpread(spreadId), [spreadId]);
+  const spread = useMemo(() => customSpreads.find((s) => s.id === spreadId) || getSpread(spreadId), [spreadId, customSpreads]);
   const poolIds = useMemo(() => poolCardIds(deckPool), [deckPool]);
 
   const showNotice = useCallback((msg: string) => {
@@ -353,11 +363,48 @@ export const ReadingTable: React.FC<Props> = ({
     showNotice(`已切换为「${getSpread(next).name}」`);
   }, [setSpreadId, onTopicChange, showNotice, onProjectPatch]);
 
+  useEffect(() => {
+    if (isCustomSpreadId(spreadId) && !customSpreads.some((s) => s.id === spreadId)) {
+      changeSpread('three');
+    }
+  }, [customSpreads, spreadId, changeSpread]);
+
   const stepSpread = (delta: number) => {
-    const idx = SPREADS.findIndex((s) => s.id === spread.id);
-    const next = SPREADS[(idx + delta + SPREADS.length) % SPREADS.length];
+    const idx = allSpreads.findIndex((s) => s.id === spread.id);
+    const start = idx < 0 ? 0 : idx;
+    const next = allSpreads[(start + delta + allSpreads.length) % allSpreads.length];
     changeSpread(next.id);
   };
+
+  const [customEditor, setCustomEditor] = useState<{ session: number; draft: SpreadDef } | null>(null);
+
+  const openNewCustomEditor = useCallback(() => {
+    setCustomEditor({ session: Date.now(), draft: createBlankCustomSpread(generateCustomSpreadId(customSpreads.map((s) => s.id))) });
+  }, [customSpreads]);
+
+  const openEditCustomEditor = useCallback((s: SpreadDef) => {
+    setCustomEditor({ session: Date.now(), draft: toCustomSpread(s, s.id, s.name) });
+  }, []);
+
+  const handleSaveCustomDraft = useCallback((draft: SpreadDef, saveAsNew: boolean) => {
+    const toSave = saveAsNew
+      ? { ...draft, id: generateCustomSpreadId(customSpreads.map((s) => s.id)), name: uniqueCustomName(draft.name, customSpreads.map((s) => s.name)) }
+      : draft;
+    const clean = sanitizeCustomSpread(toSave);
+    if (!clean) { showNotice('保存失败：请检查牌阵名称与牌位设置'); return; }
+    onSaveCustomSpread(clean);
+    setCustomSpreadsRegistry([clean, ...customSpreads.filter((s) => s.id !== clean.id)]);
+    setCustomEditor(null);
+    changeSpread(clean.id);
+    showNotice(`${saveAsNew ? '已另存并切换' : '已保存并切换'}到「我的牌阵」：${clean.name}（${clean.positions.length} 张）`);
+  }, [customSpreads, onSaveCustomSpread, changeSpread, showNotice]);
+
+  const handleDeleteCustomFromPicker = useCallback((id: string) => {
+    onDeleteCustomSpread(id);
+    setCustomSpreadsRegistry(customSpreads.filter((s) => s.id !== id));
+    if (spreadId === id) changeSpread('three');
+    showNotice('已删除该自定义牌阵');
+  }, [onDeleteCustomSpread, customSpreads, spreadId, changeSpread, showNotice]);
 
   const makeDrawn = useCallback((cardId: number, positionId: string, drawOrder: number, revealNow: boolean): DrawnCard => ({
     positionId,
@@ -728,7 +775,7 @@ export const ReadingTable: React.FC<Props> = ({
                       {c.label}
                     </button>
                   ))}
-                  <span className="text-[10px] text-[#9c927c]">（也可点下方牌阵库切换全部 {SPREADS.length} 种）</span>
+                  <span className="text-[10px] text-[#9c927c]">（也可点下方牌阵库切换全部 {allSpreads.length} 种）</span>
                 </div>
               </div>
             );
@@ -758,7 +805,7 @@ export const ReadingTable: React.FC<Props> = ({
                     <span className="rounded bg-[#d4af61]/20 px-1.5 py-0.5 text-[10px] text-[#e8c77e]">{spread.positions.length} 张</span>
                   </div>
                   <div className="mt-0.5 flex items-center gap-1 text-xs text-[#c8a55d]">
-                    <LayoutGrid size={11} /> 牌阵库 {SPREADS.length} 种 · 点击切换
+                    <LayoutGrid size={11} /> 牌阵库 {allSpreads.length} 种 · 点击切换
                   </div>
                 </div>
               </button>
@@ -782,6 +829,15 @@ export const ReadingTable: React.FC<Props> = ({
                   <ChevronRight size={16} />
                 </button>
               </div>
+              <button
+                type="button"
+                aria-label="自定义牌阵编辑器"
+                onClick={() => (spread.category === 'custom' ? openEditCustomEditor(spread) : openNewCustomEditor())}
+                title={spread.category === 'custom' ? '编辑当前「我的牌阵」的牌位、坐标与含义' : '打开自定义牌阵编辑器：新建空白或从内置模板复制后改坐标与牌位含义'}
+                className="ml-2 inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#8fd3c8]/35 bg-[#102825] px-2.5 py-2 text-xs text-[#bfece2] transition hover:border-[#8fd3c8]/70 sm:py-1.5"
+              >
+                <PenLine size={12} /> {spread.category === 'custom' ? '编辑当前牌阵' : '自定义牌阵'}
+              </button>
             </div>
             <p className="hidden max-w-md text-xs leading-relaxed text-[#bfb399] xl:block">{spread.bestFor} ｜ {spread.description}</p>
           </div>
@@ -1427,9 +1483,21 @@ export const ReadingTable: React.FC<Props> = ({
       <SpreadPickerModal
         open={pickerOpen}
         currentId={spread.id}
+        customSpreads={customSpreads}
         onSelect={changeSpread}
         onClose={() => setPickerOpen(false)}
+        onCreateCustom={openNewCustomEditor}
+        onEditCustom={openEditCustomEditor}
+        onDeleteCustom={handleDeleteCustomFromPicker}
       />
+      {customEditor && (
+        <CustomSpreadEditorModal
+          key={customEditor.session}
+          initialDraft={customEditor.draft}
+          onSave={handleSaveCustomDraft}
+          onClose={() => setCustomEditor(null)}
+        />
+      )}
     </div>
   );
 };

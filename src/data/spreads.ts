@@ -2,6 +2,7 @@ import type { SpreadCategory, SpreadDef, SpreadId, TopicId } from '@/types/tarot
 
 export const SPREAD_CATEGORIES: { id: 'all' | SpreadCategory; name: string }[] = [
   { id: 'all', name: '全部' },
+  { id: 'custom', name: '我的牌阵' },
   { id: 'creation', name: '小说创作' },
   { id: 'classic', name: '经典入门' },
   { id: 'love', name: '感情人际' },
@@ -542,4 +543,20 @@ export const TOPICS: { id: TopicId; name: string; hint: string }[] = [
   { id: 'study', name: '学业', hint: '关注学习状态、专注与认知突破' },
 ];
 
-export const getSpread = (id: SpreadId) => SPREADS.find((s) => s.id === id) ?? SPREADS[1];
+// 运行时注册的自定义「我的牌阵」：由 App 在渲染前同步注册，保证 getSpread / getAllSpreads 全局立即可用
+let customSpreadsRegistry: SpreadDef[] = [];
+
+export function setCustomSpreadsRegistry(list: SpreadDef[]): void {
+  customSpreadsRegistry = Array.isArray(list) ? list : [];
+}
+
+export function findSpread(id: string): SpreadDef | undefined {
+  return customSpreadsRegistry.find((s) => s.id === id) || SPREADS.find((s) => s.id === id);
+}
+
+export function getAllSpreads(): SpreadDef[] {
+  const ids = new Set(customSpreadsRegistry.map((s) => s.id));
+  return [...customSpreadsRegistry, ...SPREADS.filter((s) => !ids.has(s.id))];
+}
+
+export const getSpread = (id: SpreadId) => findSpread(id) ?? SPREADS[1];

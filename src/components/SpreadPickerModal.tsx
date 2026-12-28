@@ -1,19 +1,36 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, LayoutGrid, Check, Sparkles } from 'lucide-react';
-import type { SpreadCategory, SpreadId } from '@/types/tarot';
+import { X, LayoutGrid, Check, Sparkles, Plus, PenLine, Trash2 } from 'lucide-react';
+import type { SpreadCategory, SpreadDef, SpreadId } from '@/types/tarot';
 import { SPREADS, SPREAD_CATEGORIES } from '@/data/spreads';
 import { SpreadMiniDiagram } from './SpreadGeometry';
 
 interface Props {
   open: boolean;
   currentId: SpreadId;
+  customSpreads?: SpreadDef[];
   onSelect: (id: SpreadId) => void;
   onClose: () => void;
+  onCreateCustom?: () => void;
+  onEditCustom?: (spread: SpreadDef) => void;
+  onDeleteCustom?: (id: string) => void;
 }
 
-export const SpreadPickerModal: React.FC<Props> = ({ open, currentId, onSelect, onClose }) => {
+export const SpreadPickerModal: React.FC<Props> = ({
+  open,
+  currentId,
+  customSpreads = [],
+  onSelect,
+  onClose,
+  onCreateCustom,
+  onEditCustom,
+  onDeleteCustom,
+}) => {
   const [cat, setCat] = useState<'all' | SpreadCategory>('all');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+
+  const customIds = new Set(customSpreads.map((s) => s.id));
+  const allSpreads = [...customSpreads, ...SPREADS.filter((s) => !customIds.has(s.id))];
 
   useEffect(() => {
     if (!open) return;
@@ -34,7 +51,7 @@ export const SpreadPickerModal: React.FC<Props> = ({ open, currentId, onSelect, 
   }, [open, onClose]);
 
   if (!open) return null;
-  const list = SPREADS.filter((s) => cat === 'all' || s.category === cat);
+  const list = cat === 'all' ? allSpreads : cat === 'custom' ? customSpreads : allSpreads.filter((s) => s.category === cat);
 
   return (
     <div
@@ -49,11 +66,21 @@ export const SpreadPickerModal: React.FC<Props> = ({ open, currentId, onSelect, 
         aria-labelledby="spread-picker-title"
         className="fade-up gold-frame flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-[#122422] text-[#efe4cd] shadow-2xl"
       >
-        <div className="flex items-center justify-between border-b border-[#d1aa5e]/20 px-5 py-4">
-          <div className="flex items-center gap-2.5">
+        <div className="flex items-center justify-between gap-3 border-b border-[#d1aa5e]/20 px-5 py-4">
+          <div className="flex flex-wrap items-center gap-2.5">
             <LayoutGrid size={18} className="text-[#d4af61]" />
             <h3 id="spread-picker-title" className="text-lg font-semibold text-[#f5e8c9]">选择塔罗牌阵</h3>
-            <span className="rounded-full bg-[#d4af61]/15 px-2 py-0.5 text-xs text-[#e8c77e]">{SPREADS.length} 种牌阵</span>
+            <span className="rounded-full bg-[#d4af61]/15 px-2 py-0.5 text-xs text-[#e8c77e]">{allSpreads.length} 种牌阵</span>
+            {onCreateCustom && (
+              <button
+                type="button"
+                aria-label="新建我的牌阵"
+                onClick={() => { onCreateCustom(); onClose(); }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[#8fd3c8]/15 px-2.5 py-1 text-xs text-[#bfece2] transition hover:bg-[#8fd3c8]/25"
+              >
+                <Plus size={12} /> 新建我的牌阵
+              </button>
+            )}
           </div>
           <button
             ref={closeRef}
@@ -72,61 +99,112 @@ export const SpreadPickerModal: React.FC<Props> = ({ open, currentId, onSelect, 
               <button
                 key={c.id}
                 type="button"
-                onClick={() => setCat(c.id)}
+                onClick={() => { setCat(c.id); setConfirmDeleteId(null); }}
                 className={`min-h-11 cursor-pointer rounded-full border px-3.5 py-1.5 text-xs transition sm:min-h-0 ${
                   cat === c.id
                     ? 'border-[#d4af61] bg-[#d4af61] font-semibold text-[#102220]'
-                    : 'border-[#d1aa5e]/25 bg-[#0d1b19] text-[#d8ccb2] hover:border-[#d4af61]/60'
+                    : c.id === 'custom'
+                      ? 'border-[#8fd3c8]/40 bg-[#8fd3c8]/10 text-[#bfece2] hover:border-[#8fd3c8]/80'
+                      : 'border-[#d1aa5e]/25 bg-[#0d1b19] text-[#d8ccb2] hover:border-[#d4af61]/60'
                 }`}
               >
-                {c.id === 'all' ? `全部 ${SPREADS.length} 种` : c.name}
+                {c.id === 'all' ? `全部 ${allSpreads.length} 种` : c.id === 'custom' ? `我的牌阵${customSpreads.length ? ` ${customSpreads.length}` : ''}` : c.name}
               </button>
             ))}
           </div>
-          <span className="text-xs text-[#bfb399]">每种牌阵拥有专属几何摆法与解读视角</span>
+          <span className="text-xs text-[#bfb399]">内置 25 种 + 自定义「我的牌阵」，均支持抽牌、导出与 AI 解析</span>
         </div>
 
-        <div className="grid flex-1 grid-cols-1 gap-3 overflow-y-auto p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-3">
-          {list.map((s) => {
-            const selected = s.id === currentId;
-            return (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => {
-                  onSelect(s.id);
-                  onClose();
-                }}
-                aria-pressed={selected}
-                className={`group flex cursor-pointer gap-3 rounded-xl border p-3.5 text-left transition ${
-                  selected
-                    ? 'border-[#d4af61] bg-[#d4af61]/[0.12] shadow-[0_0_24px_rgba(212,175,97,0.15)]'
-                    : 'border-[#d1aa5e]/20 bg-[#0d1b19] hover:border-[#d4af61]/60 hover:bg-[#102522]'
-                }`}
-              >
-                <div className="flex shrink-0 flex-col items-center justify-center">
-                  <SpreadMiniDiagram spread={s} size={84} />
-                  <span className="mt-1 rounded-full bg-white/5 px-2 py-0.5 text-[10px] text-[#c8bfa4]">{s.positions.length} 张</span>
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="truncate text-[15px] font-semibold text-[#f3e4bf] group-hover:text-[#f7d98e]">{s.name}</span>
-                    {selected && (
-                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[#d4af61] px-1.5 py-0.5 text-[10px] font-bold text-[#102220]">
-                        <Check size={10} /> 当前
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-[#c8a55d]">{s.subtitle} · {s.categoryLabel}</div>
-                  <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#bfb399]">{s.description}</p>
-                  <div className="mt-2 flex items-center gap-1 text-[10px] text-[#9fc9be]">
-                    <Sparkles size={10} /> {s.bestFor}
-                  </div>
-                </div>
+        {list.length === 0 ? (
+          <div className="py-14 text-center">
+            <p className="text-sm text-[#d8ccb2]">还没有「我的牌阵」。新建空白牌阵自由设计，或从内置 25 种牌阵复制模板后改坐标与牌位含义。</p>
+            {onCreateCustom && (
+              <button type="button" onClick={() => { onCreateCustom(); onClose(); }} className="mt-4 cursor-pointer rounded-lg bg-[#d4af61] px-4 py-2 text-xs font-bold text-[#102220]">
+                + 新建第一个自定义牌阵
               </button>
-            );
-          })}
-        </div>
+            )}
+          </div>
+        ) : (
+          <div className="grid flex-1 grid-cols-1 gap-3 overflow-y-auto p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-3">
+            {list.map((s) => {
+              const selected = s.id === currentId;
+              const isCustom = customIds.has(s.id) || s.category === 'custom';
+              return (
+                <div
+                  key={s.id}
+                  className={`group flex flex-col rounded-xl border transition ${
+                    selected
+                      ? 'border-[#d4af61] bg-[#d4af61]/[0.12] shadow-[0_0_24px_rgba(212,175,97,0.15)]'
+                      : isCustom
+                        ? 'border-[#8fd3c8]/35 bg-[#0d1f1c] hover:border-[#8fd3c8]/75'
+                        : 'border-[#d1aa5e]/20 bg-[#0d1b19] hover:border-[#d4af61]/60 hover:bg-[#102522]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDeleteId(null);
+                      onSelect(s.id);
+                      onClose();
+                    }}
+                    aria-pressed={selected}
+                    className="flex flex-1 cursor-pointer gap-3 p-3.5 text-left"
+                  >
+                    <div className="flex shrink-0 flex-col items-center justify-center">
+                      <SpreadMiniDiagram spread={s} size={84} />
+                      <span className="mt-1 rounded-full bg-white/5 px-2 py-0.5 text-[10px] text-[#c8bfa4]">{s.positions.length} 张</span>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate text-[15px] font-semibold text-[#f3e4bf] group-hover:text-[#f7d98e]">{s.name}</span>
+                        {selected && (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[#d4af61] px-1.5 py-0.5 text-[10px] font-bold text-[#102220]">
+                            <Check size={10} /> 当前
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[#c8a55d]">{s.subtitle} · {s.categoryLabel}</div>
+                      <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#bfb399]">{s.description}</p>
+                      <div className="mt-2 flex items-center gap-1 text-[10px] text-[#9fc9be]">
+                        <Sparkles size={10} /> {s.bestFor}
+                      </div>
+                    </div>
+                  </button>
+                  {isCustom && onEditCustom && onDeleteCustom && (
+                    <div className="flex items-center justify-between border-t border-white/10 px-3 py-1.5 text-[11px]">
+                      <span className="text-[10px] text-[#9cc9c0]">我的自定义牌阵</span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          aria-label={`编辑自定义牌阵-${s.name}`}
+                          onClick={() => { onEditCustom(s); onClose(); }}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[#bfece2] hover:bg-[#8fd3c8]/10"
+                        >
+                          <PenLine size={11} /> 编辑
+                        </button>
+                        {confirmDeleteId === s.id ? (
+                          <>
+                            <button type="button" aria-label={`确认删除牌阵-${s.name}`} onClick={() => { onDeleteCustom(s.id); setConfirmDeleteId(null); }} className="cursor-pointer rounded bg-[#9d3d30] px-1.5 py-0.5 text-white">确认删</button>
+                            <button type="button" onClick={() => setConfirmDeleteId(null)} className="cursor-pointer text-[#bfb399]">取消</button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            aria-label={`删除自定义牌阵-${s.name}`}
+                            onClick={() => setConfirmDeleteId(s.id)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[#f0a39a] hover:bg-[#d96d5f]/10"
+                          >
+                            <Trash2 size={11} /> 删除
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

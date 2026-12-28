@@ -162,6 +162,7 @@ test('牌桌会话清洗：过滤非法牌位与重复牌、补全剩余牌、sh
 
 import { switchChapter, addChapter, updateChapterMeta, deleteChapter, moveChapter } from '../src/lib/chapters';
 import { executeProjectTools } from '../src/lib/agentTools';
+import { formatReadingMarkdown } from '../src/lib/interpret';
 import { partitionToolCalls, buildBlockedWriteLogs, buildUserRejectedLogs, buildDryRunPreview, initialPermissionModeFromLegacy } from '../src/lib/toolPermissions';
 
 test('章节模型：旧项目自动迁移第 1 章、切章保留各自草稿并自动带上上章结尾', () => {
@@ -480,4 +481,140 @@ test('agentWebSearch：查询提取、结果格式化、限额挑选与开关拦
   assert.equal(part.readCalls.length, 1);
   assert.equal(part.readCalls[0].name, 'web_search');
   assert.equal(part.writeCalls.length, 1, 'web_search 归只读通道，写工具仍走写通道');
+});
+
+import { SPREADS, getSpread, getAllSpreads, findSpread, setCustomSpreadsRegistry } from '../src/data/spreads';
+import {
+  createBlankCustomSpread, toCustomSpread, sanitizeCustomSpread, sanitizeCustomSpreads,
+  upsertCustomSpread, deleteCustomSpread, appendCustomPosition, removeCustomPosition,
+  moveCustomPositionOrder, generateCustomSpreadId, uniqueCustomName, MAX_CUSTOM_POSITIONS,
+} from '../src/lib/customSpreads';
+import {
+  filterRecordsForReview, formatReviewCollection, hasReviewContent,
+} from '../src/lib/reviewNotes';
+import { executeProjectTools } from '../src/lib/agentTools';
+
+test('自定义牌阵：草稿创建、模板复制、牌位增删排序与边界清洗（项14）', () => {
+  const blank = createBlankCustomSpread('custom_unit_1');
+  assert.equal(blank.category, 'custom');
+  assert.equal(blank.layoutKind, 'custom');
+  assert.equal(blank.positions.length, 3);
+
+  const celtic = SPREADS.find((s) => s.id === 'celtic')!;
+  const fromTpl = toCustomSpread(celtic, 'custom_unit_2', '我的十字阵');
+  assert.equal(fromTpl.positions.length, celtic.positions.length);
+  assert.ok(fromTpl.positions.every((p) => !p.rotate), '复制模板剥离旋转特殊逻辑避免交叉牌 id 依赖');
+  assert.equal(fromTpl.layoutKind, 'custom');
+
+  const dirty = sanitizeCustomSpread({
+    id: 'custom_unit_3', name: '  ', boardHeight: 50, cardWidth: 999,
+    positions: [
+      { id: 'dup', name: '', hint: 'h1', x: -20, y: 120 },
+      { id: 'dup', name: '二号位', x: 60, y: 40 },
+      { name: '三号位', x: 50, y: 50 },
+    ],
+  })!;
+  assert.equal(dirty.name, '未命名自定义牌阵');
+  assert.equal(dirty.positions[0].name, '牌位 1');
+  assert.equal(dirty.positions[0].x, 6);
+  assert.equal(dirty.positions[0].y, 92);
+  assert.equal(new Set(dirty.positions.map((p) => p.id)).size, 3, '重复牌位 id 自动去重');
+  assert.equal(dirty.boardHeight, 420);
+  assert.equal(dirty.cardWidth, 130);
+  assert.equal(sanitizeCustomSpread({ id: 'bad_id', positions: [{ id: 'a' }] }), null, '非 custom_ 前缀拒绝入库');
+  assert.equal(sanitizeCustomSpread({ id: 'custom_empty', positions: [] }), null, '空牌位拒绝入库');
+  const many = sanitizeCustomSpread({ id: 'custom_many', positions: Array.from({ length: 40 }, (_, i) => ({ id: `x${i}`, x: 10, y: 10 })) })!;
+  assert.equal(many.positions.length, MAX_CUSTOM_POSITIONS, '牌位数量封顶 24');
+
+  let list = upsertCustomSpread([], blank);
+  list = upsertCustomSpread(list, fromTpl);
+  assert.equal(list.length, 2);
+  list = upsertCustomSpread(list, { ...blank, name: '改过的名字' });
+  assert.equal(list.length, 2, '同 id 更新不新增');
+  assert.equal(list[1].name, '改过的名字');
+  assert.deepEqual(sanitizeCustomSpreads([blank, blank, { id: 'x' }]).length, 1, '清洗去重 id 并过滤非法项');
+  assert.equal(deleteCustomSpread(list, 'custom_unit_2').length, 1);
+
+  const with4 = appendCustomPosition(blank);
+  assert.equal(with4.positions.length, 4);
+  assert.ok(!with4.positions.some((p, idx) => with4.positions.findIndex((q) => q.id === p.id) !== idx), '新增牌位 id 不重复');
+  const reordered = moveCustomPositionOrder(with4, with4.positions[3].id, -3);
+  assert.equal(reordered.positions[0].id, with4.positions[3].id);
+  assert.equal(reordered.positions[0].x, with4.positions[3].x, '调抽牌顺序不改变牌布坐标');
+  let single = removeCustomPosition(blank, 'p1');
+  assert.equal(single.positions.length, 2);
+  single = removeCustomPosition(single, 'p2');
+  single = removeCustomPosition(single, 'p3');
+  assert.equal(single.positions.length, 1, '至少保留 1 个牌位');
+
+  assert.notEqual(generateCustomSpreadId([`custom_${'abc'}`], 'abc'), 'custom_abc');
+  assert.equal(uniqueCustomName('星盘', ['星盘', '星盘 (2)']), '星盘 (3)');
+});
+
+test('自定义牌阵：注册表接入 getSpread/getAllSpreads、AI 工具查询与 navigate 跳转（项14）', () => {
+  try {
+    const custom = toCustomSpread(SPREADS.find((s) => s.id === 'three')!, 'custom_ai_spread', '我的三方阵');
+    setCustomSpreadsRegistry([custom]);
+    assert.equal(getSpread('custom_ai_spread').name, '我的三方阵');
+    assert.equal(findSpread('custom_ai_spread')?.id, 'custom_ai_spread');
+    assert.equal(getAllSpreads().length, SPREADS.length + 1);
+
+    const r1 = executeProjectTools(baseProject(), [{ name: 'read_spread_library', args: {} }], { records: [] });
+    assert.ok(r1.logs[0].result.includes('custom_ai_spread') && r1.logs[0].result.includes('我的三方阵'), 'AI 牌阵目录工具返回自定义牌阵');
+    const r2 = executeProjectTools(baseProject(), [{ name: 'read_spread_library', args: { query: '我的三方' } }], { records: [] });
+    assert.ok(r2.logs[0].result.includes('核心') || r2.logs[0].result.includes('[ '), '可按名称查询自定义牌阵详细牌位');
+    const r3 = executeProjectTools(baseProject(), [{ name: 'navigate', args: { spreadId: '我的三方阵' } }], { records: [] });
+    assert.ok(r3.workspaceCmds.some((c) => c.spreadId === 'custom_ai_spread'), 'AI navigate 工具能跳转到自定义牌阵 id');
+  } finally {
+    setCustomSpreadsRegistry([]);
+  }
+});
+
+test('事后复盘：状态与文字判定、按牌阵/牌/关键词筛选、复盘集与单条导出格式（项15）', () => {
+  const r1 = {
+    id: 'rA', createdAt: '2026-12-01T08:00:00.000Z', spreadId: 'three', topic: 'career', question: '本周面试结果如何',
+    cards: [{ positionId: 'p1', cardId: 0, reversed: false, revealed: true, drawOrder: 0 }, { positionId: 'p2', cardId: 17, reversed: true, drawOrder: 1 }],
+    aiReading: 'AI 认为会有新机会出现。',
+    feedback: '周五正式拿到 offer，对应愚人新开始。', feedbackStatus: 'hit' as const, feedbackAt: '2026-12-06T08:00:00.000Z',
+  };
+  const r2 = {
+    id: 'rB', createdAt: '2026-12-02T08:00:00.000Z', spreadId: 'single', topic: 'general', question: '今日心情',
+    cards: [{ positionId: 'p1', cardId: 0, reversed: true, revealed: true, drawOrder: 0 }],
+  };
+  const r3 = {
+    id: 'rC', createdAt: '2026-12-03T08:00:00.000Z', spreadId: 'three', topic: 'love', question: '关系走向',
+    cards: [{ positionId: 'p1', cardId: 6, reversed: false, revealed: true, drawOrder: 0 }],
+    feedbackStatus: 'partial' as const,
+  };
+
+  assert.equal(hasReviewContent(r1), true);
+  assert.equal(hasReviewContent(r2), false);
+  assert.equal(hasReviewContent(r3), true, '只标状态也算有复盘标记');
+
+  assert.deepEqual(filterRecordsForReview([r1, r2, r3], { spreadId: 'three' }).map((r) => r.id), ['rA', 'rC']);
+  assert.deepEqual(filterRecordsForReview([r1, r2, r3], { cardId: 0 }).map((r) => r.id), ['rA', 'rB'], 'cardId=0 愚人牌不能被当成未选');
+  assert.deepEqual(filterRecordsForReview([r1, r2, r3], { cardId: 17 }).map((r) => r.id), ['rA']);
+  assert.deepEqual(filterRecordsForReview([r1, r2, r3], { keyword: '正式拿到' }).map((r) => r.id), ['rA'], '关键词可搜事后反馈正文');
+  assert.deepEqual(filterRecordsForReview([r1, r2, r3], { onlyReviewed: true }).map((r) => r.id), ['rA'], '只看已写复盘只保留有文字反馈的');
+
+  const md = formatReviewCollection([r1, r3], '牌阵筛选测试');
+  assert.ok(md.includes('事后复盘集（共 2 条）') && md.includes('应验 1 条') && md.includes('部分应验 1 条'));
+  assert.ok(md.includes('周五正式拿到 offer') && md.includes('星星') && md.includes('愚人（正位）'));
+  assert.ok(md.includes('当时 AI 深度解析'));
+
+  const oneMd = formatReadingMarkdown({
+    spread: getSpread('three'), cards: r1.cards, topic: r1.topic, question: r1.question,
+    feedback: r1.feedback, feedbackStatus: r1.feedbackStatus, feedbackAt: r1.feedbackAt,
+  });
+  assert.ok(oneMd.includes('## 事后复盘与应验笔记') && oneMd.includes('周五正式拿到 offer'));
+});
+
+test('全量备份兼容自定义牌阵，旧备份文件恢复不清空现有自定义牌阵', () => {
+  const shelf = { activeBookId: 'b1', books: [{ id: 'b1', createdAt: 't', updatedAt: 't', project: baseProject() }] };
+  const custom = createBlankCustomSpread('custom_backup_1');
+  const withCustom = parseFullBackupText(serializeFullBackup({ shelf, records: [], versions: {}, customSpreads: [custom] }));
+  assert.equal(withCustom.customSpreads?.[0]?.id, 'custom_backup_1');
+
+  const oldBackup = parseFullBackupText(JSON.stringify({ format: 'astral-full-backup-v1', shelf, records: [], versions: {} }));
+  assert.equal(oldBackup.customSpreads, null, '旧版备份未含自定义牌阵时返回 null，App 不覆盖现有自定义牌阵');
 });

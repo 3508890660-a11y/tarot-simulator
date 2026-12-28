@@ -23,7 +23,7 @@ export interface TarotCardData {
   rev: CardOrientationInfo;
 }
 
-export type SpreadId =
+export type BuiltinSpreadId =
   | 'single'
   | 'three'
   | 'relationship'
@@ -49,7 +49,9 @@ export type SpreadId =
   | 'shadowWork'
   | 'newMoon'
   | 'yearWheel';
-export type SpreadCategory = 'classic' | 'love' | 'decision' | 'career' | 'growth' | 'creation';
+/** 牌阵 ID：内置为 BuiltinSpreadId 字面量，自定义「我的牌阵」为 custom_ 前缀字符串 */
+export type SpreadId = string;
+export type SpreadCategory = 'classic' | 'love' | 'decision' | 'career' | 'growth' | 'creation' | 'custom';
 export type SpreadLayoutKind =
   | 'single'
   | 'timeline'
@@ -71,7 +73,8 @@ export type SpreadLayoutKind =
   | 'shadowV'
   | 'diamond'
   | 'crescent'
-  | 'yearWheel';
+  | 'yearWheel'
+  | 'custom';
 export type TopicId = 'general' | 'love' | 'career' | 'wealth' | 'study';
 export type DeckPool = 'all' | 'major' | 'minor';
 
@@ -108,6 +111,8 @@ export interface DrawnCard {
   drawOrder: number;
 }
 
+export type FeedbackStatus = 'watching' | 'partial' | 'hit' | 'miss';
+
 export interface ReadingRecord {
   id: string;
   createdAt: string;
@@ -121,6 +126,10 @@ export interface ReadingRecord {
   cards: DrawnCard[];
   aiReading?: string;
   aiReadingAt?: string;
+  /** 事后复盘（应验笔记）：文字反馈与应验标记（项15） */
+  feedback?: string;
+  feedbackStatus?: FeedbackStatus;
+  feedbackAt?: string;
 }
 
 /** 牌桌实时状态快照：供 AI 对话侧边栏通过只读工具按需读取 */

@@ -1,4 +1,4 @@
-import { SPREADS } from './data/spreads';
+import { findSpread, setCustomSpreadsRegistry } from './data/spreads';
 import { Suspense, lazy, useCallback, useMemo, useRef, useState } from 'react';
 import { Sparkles, Layers, BookOpen, History, Volume2, VolumeX, Star, Feather, KeyRound } from 'lucide-react';
 import type { LiveTableSnapshot, ReadingRecord, TopicId } from '@/types/tarot';
@@ -12,7 +12,8 @@ import type { CreativeProject, CreativeStage, DrawArchiveItem, TableMode } from 
 import { mergeCreativeProject } from './lib/creativeStorage';
 import { BOOKSHELF_KEY, bookDisplayTitle, createBookEntry, createInitialBookshelf, mergeBookshelf } from './lib/bookshelf';
 import type { BookshelfState, BookShelfBundle, BookEntry } from './lib/bookshelf';
-import type { DrawnCard, SpreadId } from './types/tarot';
+import type { DrawnCard, FeedbackStatus, SpreadDef, SpreadId } from './types/tarot';
+import { CUSTOM_SPREADS_STORAGE_KEY, deleteCustomSpread, upsertCustomSpread } from './lib/customSpreads';
 import { makeId } from './lib/random';
 import { ArtModeProvider } from './components/ArtMode';
 import { ApiSettingsProvider, useApiSettings } from './components/ApiSettingsContext';
@@ -67,6 +68,25 @@ export function App() {
   const [soundEnabled, setSoundEnabled] = useLocalStorage<boolean>('astral-sound', true);
   const [topic, setTopic] = useLocalStorage<TopicId>('astral-topic', 'general');
   const [records, setRecords] = useLocalStorage<ReadingRecord[]>('astral-history-v1', []);
+  const [customSpreads, setCustomSpreads] = useLocalStorage<SpreadDef[]>(CUSTOM_SPREADS_STORAGE_KEY, []);
+  // 同步到模块级注册表：让所有子组件与 getSpread / getAllSpreads 在同一渲染周期内立即可用自定义牌阵
+  setCustomSpreadsRegistry(customSpreads);
+
+  const saveCustomSpread = useCallback((sp: SpreadDef) => {
+    const next = upsertCustomSpread(customSpreads, sp);
+    setCustomSpreadsRegistry(next);
+    setCustomSpreads(next);
+  }, [customSpreads, setCustomSpreads]);
+
+  const removeCustomSpread = useCallback((id: string) => {
+    const next = deleteCustomSpread(customSpreads, id);
+    setCustomSpreadsRegistry(next);
+    setCustomSpreads(next);
+  }, [customSpreads, setCustomSpreads]);
+
+  const handleUpdateFeedback = useCallback((id: string, patch: { feedback?: string; feedbackStatus?: FeedbackStatus; feedbackAt?: string }) => {
+    setRecords((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  }, [setRecords]);
   const [versionsByBook, setVersionsByBook] = useLocalStorage<Record<string, BookVersionSnapshot[]>>('astral-book-versions-v1', {});
   const [appNotice, setAppNotice] = useState('');
   const [modalInfo, setModalInfo] = useState<ModalCardInfo | null>(null);
@@ -202,7 +222,7 @@ export function App() {
     const PAGE_TABS = ['table', 'studio', 'library', 'history'];
     const STAGE_SPREAD: Record<string, SpreadId> = { premise: 'premise', volume: 'qicheng', chapter: 'single' };
     const validStage = cmd.stage && ['premise', 'volume', 'chapter'].includes(cmd.stage) ? cmd.stage : undefined;
-    const validSpread = cmd.spreadId && SPREADS.some((sp) => sp.id === cmd.spreadId) ? (cmd.spreadId as SpreadId) : undefined;
+    const validSpread = cmd.spreadId && findSpread(cmd.spreadId) ? (cmd.spreadId as SpreadId) : undefined;
     const validStudioTab = cmd.studioTab && (STUDIO_TABS as string[]).includes(cmd.studioTab) ? (cmd.studioTab as StudioTab) : undefined;
     const validTab = cmd.tab && PAGE_TABS.includes(cmd.tab) ? cmd.tab : undefined;
 
@@ -238,7 +258,7 @@ export function App() {
     setRecords((prev) => {
       const exists = prev.some((r) => r.id === record.id);
       return exists
-        ? prev.map((r) => (r.id === record.id ? { ...record, aiReading: record.aiReading ?? r.aiReading, aiReadingAt: record.aiReading ? record.aiReadingAt : r.aiReadingAt } : r))
+        ? prev.map((r) => (r.id === record.id ? { ...record, aiReading: record.aiReading ?? r.aiReading, aiReadingAt: record.aiReading ? record.aiReadingAt : r.aiReadingAt, feedback: record.feedback !== undefined ? record.feedback : r.feedback, feedbackStatus: record.feedbackStatus !== undefined ? record.feedbackStatus : r.feedbackStatus, feedbackAt: record.feedback !== undefined ? record.feedbackAt : r.feedbackAt } : r))
         : [record, ...prev];
     });
     // 把本局 AI 解析同步写入当前书「抽牌档案」对应条目，创作模式下在工作台也能直接回看
@@ -267,10 +287,10 @@ export function App() {
   }, []);
 
   const exportFullBackup = useCallback(() => {
-    const text = serializeFullBackup({ shelf: mergeBookshelf(rawShelf), records, versions: versionsByBook });
+    const text = serializeFullBackup({ shelf: mergeBookshelf(rawShelf), records, versions: versionsByBook, customSpreads });
     downloadTextFile(text, `星谕塔罗全量备份-${new Date().toISOString().slice(0, 10)}.json`, 'application/json;charset=utf-8');
-    showAppNotice('全量备份已下载（含全部书籍、占卜记录与历史版本快照）');
-  }, [rawShelf, records, versionsByBook, showAppNotice]);
+    showAppNotice('全量备份已下载（含全部书籍、占卜记录、自定义牌阵与历史版本快照）');
+  }, [rawShelf, records, versionsByBook, customSpreads, showAppNotice]);
 
   const handleImportFullBackup = useCallback((text: string): string => {
     const parsed = parseFullBackupText(text);
@@ -293,8 +313,12 @@ export function App() {
     });
     setRawShelf(mergeBookshelf(parsed.shelf));
     if (parsed.records) setRecords(parsed.records);
-    return `已恢复 ${parsed.shelf.books.length} 本书${parsed.records ? ` 与 ${parsed.records.length} 条占卜记录` : ''}（恢复前的内容已存为版本快照）`;
-  }, [rawShelf, setVersionsByBook, setRawShelf, setRecords]);
+    if (parsed.customSpreads) {
+      setCustomSpreads(parsed.customSpreads);
+      setCustomSpreadsRegistry(parsed.customSpreads);
+    }
+    return `已恢复 ${parsed.shelf.books.length} 本书${parsed.records ? ` 与 ${parsed.records.length} 条占卜记录` : ''}${parsed.customSpreads ? ` 与 ${parsed.customSpreads.length} 个自定义牌阵` : ''}（恢复前的内容已存为版本快照）`;
+  }, [rawShelf, setVersionsByBook, setRawShelf, setRecords, setCustomSpreads]);
 
   const activeBookId = activeBook.id;
   const activeVersions = useMemo(() => versionsByBook[activeBookId] || [], [versionsByBook, activeBookId]);
@@ -425,6 +449,9 @@ export function App() {
       <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 sm:py-8">
         <div className={tab === 'table' ? '' : 'hidden'}>
           <ReadingTable
+            customSpreads={customSpreads}
+            onSaveCustomSpread={saveCustomSpread}
+            onDeleteCustomSpread={removeCustomSpread}
             onUpsertRecord={upsertRecord}
             onLiveStateChange={handleLiveTableStateChange}
             soundEnabled={soundEnabled}
@@ -480,6 +507,7 @@ export function App() {
             onLoad={loadIntoTable}
             onDelete={deleteRecord}
             onClearAll={clearRecords}
+            onUpdateFeedback={handleUpdateFeedback}
             onOpenCard={(info) => setModalInfo(info)}
           />
         )}
