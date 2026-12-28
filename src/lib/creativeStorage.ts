@@ -112,7 +112,7 @@ export function mergeCreativeProject(raw: unknown): CreativeProject {
       : [],
     draftAiReport: str('draftAiReport'),
     drawArchive: Array.isArray(r.drawArchive)
-      ? r.drawArchive.filter((x) => x && typeof x === 'object' && Array.isArray((x as Record<string, unknown>).cards)).slice(0, 30).map((x) => {
+      ? r.drawArchive.filter((x) => x && typeof x === 'object' && Array.isArray((x as Record<string, unknown>).cards)).map((x) => {
           const o = x as Record<string, unknown>;
           return {
             id: typeof o.id === 'string' ? o.id : Math.random().toString(36).slice(2),
@@ -126,7 +126,7 @@ export function mergeCreativeProject(raw: unknown): CreativeProject {
         })
       : [],
     aiChat: Array.isArray(r.aiChat)
-      ? r.aiChat.filter((x) => x && typeof x === 'object' && typeof (x as Record<string, unknown>).content === 'string' && ((x as Record<string, unknown>).role === 'user' || (x as Record<string, unknown>).role === 'assistant')).slice(-50).map((x) => {
+      ? r.aiChat.filter((x) => x && typeof x === 'object' && typeof (x as Record<string, unknown>).content === 'string' && ((x as Record<string, unknown>).role === 'user' || (x as Record<string, unknown>).role === 'assistant')).map((x) => {
           const o = x as Record<string, unknown>;
           const rawContent = o.content as string;
           const legacyPartial = rawContent.match(/^(.*?)\n\n\*（已手动停止，以上为已生成片段，可直接采纳或继续修改）\*$/s);

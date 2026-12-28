@@ -39,3 +39,32 @@ export function diffStats(lines: DiffLine[]) {
     add: lines.filter((l) => l.type === 'add').length,
   };
 }
+
+export type DiffDisplayRow =
+  | { kind: 'line'; line: DiffLine; key: string }
+  | { kind: 'gap'; count: number; hidden: DiffLine[]; key: string };
+
+/** 折叠连续未变化长行，保留上下各 context 行上下文，避免长初稿 diff 卡屏 */
+export function collapseDiffLines(lines: DiffLine[], context = 2): DiffDisplayRow[] {
+  const rows: DiffDisplayRow[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (lines[i].type !== 'same') {
+      rows.push({ kind: 'line', line: lines[i], key: `l${i}` });
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < lines.length && lines[j].type === 'same') j++;
+    const runLen = j - i;
+    if (runLen <= context * 2 + 1) {
+      for (let k = i; k < j; k++) rows.push({ kind: 'line', line: lines[k], key: `l${k}` });
+    } else {
+      for (let k = i; k < i + context; k++) rows.push({ kind: 'line', line: lines[k], key: `l${k}` });
+      rows.push({ kind: 'gap', count: runLen - context * 2, hidden: lines.slice(i + context, j - context), key: `g${i}` });
+      for (let k = j - context; k < j; k++) rows.push({ kind: 'line', line: lines[k], key: `l${k}` });
+    }
+    i = j;
+  }
+  return rows;
+}

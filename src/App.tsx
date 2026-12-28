@@ -20,6 +20,10 @@ import { ApiSettingsModal } from './components/ApiSettingsModal';
 import { Bot } from 'lucide-react';
 import { ChatSidebarProvider, useChatSidebar } from './components/ChatSidebarContext';
 import { ChatSidebar } from './components/ChatSidebar';
+import { StorageStatusBadge, StorageAlertBanner } from './components/StorageStatusBadge';
+import { parseFullBackupText, serializeFullBackup } from './lib/backup';
+import { addVersionSnapshot, applySnapshotToProject, createVersionSnapshot, type BookVersionSnapshot, type SnapshotReason } from './lib/versions';
+import { downloadTextFile } from './lib/exportSpread';
 
 function AiChatHeaderButton() {
   const { toggleChat, open } = useChatSidebar();
@@ -63,6 +67,8 @@ export function App() {
   const [soundEnabled, setSoundEnabled] = useLocalStorage<boolean>('astral-sound', true);
   const [topic, setTopic] = useLocalStorage<TopicId>('astral-topic', 'general');
   const [records, setRecords] = useLocalStorage<ReadingRecord[]>('astral-history-v1', []);
+  const [versionsByBook, setVersionsByBook] = useLocalStorage<Record<string, BookVersionSnapshot[]>>('astral-book-versions-v1', {});
+  const [appNotice, setAppNotice] = useState('');
   const [modalInfo, setModalInfo] = useState<ModalCardInfo | null>(null);
   const [loadRequest, setLoadRequest] = useState<{ record: ReadingRecord; nonce: number } | null>(null);
   const initialShelf = useMemo(() => createInitialBookshelf(), []);
@@ -216,19 +222,19 @@ export function App() {
     updateProject((prev) => {
       const list = prev.drawArchive || [];
       const exists = list.findIndex((x) => x.sessionId === item.sessionId);
-      if (exists === 0) return { ...prev, drawArchive: [{ ...item, id: list[0].id, createdAt: list[0].createdAt }, ...list.slice(1)].slice(0, 30) };
+      if (exists === 0) return { ...prev, drawArchive: [{ ...item, id: list[0].id, createdAt: list[0].createdAt }, ...list.slice(1)] };
       if (exists > 0) return prev;
-      return { ...prev, drawArchive: [item, ...list].slice(0, 30) };
+      return { ...prev, drawArchive: [item, ...list] };
     });
   }, [updateProject]);
 
+  // 占卜记录不再硬截断 50 条，完整保存在 IndexedDB 大容量存储
   const upsertRecord = useCallback((record: ReadingRecord) => {
     setRecords((prev) => {
       const exists = prev.some((r) => r.id === record.id);
-      const next = exists
+      return exists
         ? prev.map((r) => (r.id === record.id ? { ...record, aiReading: record.aiReading ?? r.aiReading, aiReadingAt: record.aiReading ? record.aiReadingAt : r.aiReadingAt } : r))
         : [record, ...prev];
-      return next.slice(0, 50);
     });
   }, [setRecords]);
 
@@ -239,6 +245,76 @@ export function App() {
   const clearRecords = useCallback(() => setRecords([]), [setRecords]);
 
   const closeModal = useCallback(() => setModalInfo(null), []);
+
+  const showAppNotice = useCallback((msg: string) => {
+    setAppNotice(msg);
+    setTimeout(() => setAppNotice((cur) => (cur === msg ? '' : cur)), 4200);
+  }, []);
+
+  const exportFullBackup = useCallback(() => {
+    const text = serializeFullBackup({ shelf: mergeBookshelf(rawShelf), records, versions: versionsByBook });
+    downloadTextFile(text, `星谕塔罗全量备份-${new Date().toISOString().slice(0, 10)}.json`, 'application/json;charset=utf-8');
+    showAppNotice('全量备份已下载（含全部书籍、占卜记录与历史版本快照）');
+  }, [rawShelf, records, versionsByBook, showAppNotice]);
+
+  const handleImportFullBackup = useCallback((text: string): string => {
+    const parsed = parseFullBackupText(text);
+    // 导入前把当前书架每本书的内容自动存为安全快照
+    const currentShelf = mergeBookshelf(rawShelf);
+    setVersionsByBook((prevVersions) => {
+      let next = { ...prevVersions };
+      for (const b of currentShelf.books) {
+        const snap = createVersionSnapshot(b.id, mergeCreativeProject(b.project), '导入全量备份前自动备份', 'import');
+        next = { ...next, [b.id]: addVersionSnapshot(next[b.id] || [], snap) };
+      }
+      if (parsed.versions) {
+        for (const [bid, list] of Object.entries(parsed.versions)) {
+          let cur = next[bid] || [];
+          for (const item of list) cur = addVersionSnapshot(cur, item);
+          next[bid] = cur;
+        }
+      }
+      return next;
+    });
+    setRawShelf(mergeBookshelf(parsed.shelf));
+    if (parsed.records) setRecords(parsed.records);
+    return `已恢复 ${parsed.shelf.books.length} 本书${parsed.records ? ` 与 ${parsed.records.length} 条占卜记录` : ''}（恢复前的内容已存为版本快照）`;
+  }, [rawShelf, setVersionsByBook, setRawShelf, setRecords]);
+
+  const activeBookId = activeBook.id;
+  const activeVersions = useMemo(() => versionsByBook[activeBookId] || [], [versionsByBook, activeBookId]);
+
+  const handleCreateVersionSnapshot = useCallback((label: string, reason: SnapshotReason) => {
+    const snap = createVersionSnapshot(activeBookId, project, label, reason);
+    setVersionsByBook((prev) => ({ ...prev, [activeBookId]: addVersionSnapshot(prev[activeBookId] || [], snap) }));
+    showAppNotice('已保存当前书籍的内容版本快照');
+  }, [activeBookId, project, setVersionsByBook, showAppNotice]);
+
+  const handleAiAutoSnapshot = useCallback((beforeProject: CreativeProject, label: string) => {
+    const snap = createVersionSnapshot(activeBookId, beforeProject, label, 'ai-write');
+    setVersionsByBook((prev) => ({ ...prev, [activeBookId]: addVersionSnapshot(prev[activeBookId] || [], snap) }));
+  }, [activeBookId, setVersionsByBook]);
+
+  const handleRestoreVersionSnapshot = useCallback((snap: BookVersionSnapshot) => {
+    const safety = createVersionSnapshot(activeBookId, project, `恢复「${snap.label}」前自动备份`, 'restore');
+    setVersionsByBook((prev) => ({ ...prev, [activeBookId]: addVersionSnapshot(prev[activeBookId] || [], safety) }));
+    updateProject((prev) => applySnapshotToProject(prev, snap));
+    showAppNotice(`已恢复到「${snap.label}」（恢复前的内容也已自动备份为新快照）`);
+  }, [activeBookId, project, setVersionsByBook, updateProject, showAppNotice]);
+
+  const handleTogglePinVersion = useCallback((id: string) => {
+    setVersionsByBook((prev) => ({ ...prev, [activeBookId]: (prev[activeBookId] || []).map((s) => (s.id === id ? { ...s, pinned: !s.pinned } : s)) }));
+  }, [activeBookId, setVersionsByBook]);
+
+  const handleDeleteVersion = useCallback((id: string) => {
+    setVersionsByBook((prev) => ({ ...prev, [activeBookId]: (prev[activeBookId] || []).filter((s) => s.id !== id) }));
+  }, [activeBookId, setVersionsByBook]);
+
+  const handleRenameVersion = useCallback((id: string, label: string) => {
+    const clean = label.trim().slice(0, 120);
+    if (!clean) return;
+    setVersionsByBook((prev) => ({ ...prev, [activeBookId]: (prev[activeBookId] || []).map((s) => (s.id === id ? { ...s, label: clean } : s)) }));
+  }, [activeBookId, setVersionsByBook]);
 
   const loadIntoTable = (record: ReadingRecord) => {
     setLoadRequest({ record, nonce: Date.now() });
@@ -312,6 +388,7 @@ export function App() {
           </nav>
 
           <div className="flex items-center gap-2">
+          <StorageStatusBadge onExportFullBackup={exportFullBackup} onImportFullBackup={handleImportFullBackup} />
           <AiChatHeaderButton />
           <ApiHeaderButton />
           <button
@@ -327,6 +404,7 @@ export function App() {
           </div>
         </div>
       </header>
+      <StorageAlertBanner onExportFullBackup={exportFullBackup} />
 
       {/* Main */}
       <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 sm:py-8">
@@ -367,6 +445,12 @@ export function App() {
               tabRequest={studioTabRequest}
               bookShelf={bookShelf}
               onOpenDrawOnTable={openDrawOnTable}
+              versions={activeVersions}
+              onCreateVersionSnapshot={handleCreateVersionSnapshot}
+              onRestoreVersionSnapshot={handleRestoreVersionSnapshot}
+              onTogglePinVersion={handleTogglePinVersion}
+              onDeleteVersion={handleDeleteVersion}
+              onRenameVersion={handleRenameVersion}
             />
           </Suspense>
         )}
@@ -396,8 +480,13 @@ export function App() {
       </main>
 
       <CardDetailModal info={modalInfo} topic={topic} onClose={closeModal} />
-      <ChatSidebar project={project} onUpdateProject={updateProject} onWorkspaceCommand={handleAgentWorkspaceCommand} bookShelf={bookShelf} records={records} getLiveTable={getLiveTable} />
+      <ChatSidebar project={project} onUpdateProject={updateProject} onWorkspaceCommand={handleAgentWorkspaceCommand} bookShelf={bookShelf} records={records} getLiveTable={getLiveTable} onAutoSnapshot={handleAiAutoSnapshot} />
       <ApiSettingsModal />
+      {appNotice && (
+        <div role="status" className="fixed bottom-5 right-5 z-[80] max-w-sm rounded-xl border border-[#8fd3c8]/45 bg-[#102824] px-4 py-3 text-xs text-[#bfece2] shadow-xl">
+          {appNotice}
+        </div>
+      )}
     </div>
     </ChatSidebarProvider>
     </ApiSettingsProvider>

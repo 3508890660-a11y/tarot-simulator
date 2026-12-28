@@ -18,6 +18,31 @@ interface Props {
 export const HistoryView: React.FC<Props> = ({ records, onLoad, onDelete, onClearAll, onOpenCard }) => {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(24);
+  const visibleRecords = records.slice(0, visibleCount);
+
+  const exportAll = () => {
+    const parts = records.map((r) => formatReadingMarkdown({
+      spread: getSpread(r.spreadId),
+      cards: r.cards,
+      topic: r.topic,
+      question: r.question,
+      optionA: r.optionA,
+      optionB: r.optionB,
+      optionC: r.optionC,
+      aiReading: r.aiReading,
+    }));
+    const text = `# 星谕塔罗 · 占卜记录合集（共 ${records.length} 条）\n\n导出时间：${new Date().toLocaleString('zh-CN', { hour12: false })}\n\n---\n\n` + parts.join('\n\n---\n\n');
+    const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `星谕占卜记录全集-${records.length}条-${new Date().toISOString().slice(0, 10)}.md`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
 
   const exportOne = (r: ReadingRecord) => {
     const spread = getSpread(r.spreadId);
@@ -50,11 +75,18 @@ export const HistoryView: React.FC<Props> = ({ records, onLoad, onDelete, onClea
             <History size={19} className="text-[#d4af61]" /> 占卜记录
           </h2>
           <p className="mt-1 text-xs text-[#bfb399]">
-            全部牌面翻开后自动保存在当前浏览器（最多保留 50 条）。清除浏览器数据会同步清空记录。
+            全部牌面翻开后自动保存（当前共 {records.length} 条，不限条数，存于浏览器 IndexedDB 大容量存储）。清除浏览器数据会清空记录，重要记录请先导出备份。
           </p>
         </div>
         {records.length > 0 && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={exportAll}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#d1aa5e]/30 px-3 py-1.5 text-xs text-[#f0d38d] transition hover:border-[#d4af61]"
+            >
+              <Download size={13} /> 导出全部 ({records.length}) .md
+            </button>
             {confirmClear ? (
               <>
                 <span className="text-xs text-[#f0a39a]">确定清空全部记录？</span>
@@ -94,7 +126,7 @@ export const HistoryView: React.FC<Props> = ({ records, onLoad, onDelete, onClea
         </div>
       ) : (
         <div className="space-y-4">
-          {records.map((r) => {
+          {visibleRecords.map((r) => {
             const spread = getSpread(r.spreadId);
             const topicName = TOPICS.find((t) => t.id === r.topic)?.name ?? '综合';
             const expanded = expandedId === r.id;
@@ -199,6 +231,17 @@ export const HistoryView: React.FC<Props> = ({ records, onLoad, onDelete, onClea
               </article>
             );
           })}
+          {records.length > visibleCount && (
+            <div className="flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-[#d1aa5e]/20 bg-[#122422] py-4 text-xs text-[#bfb399]">
+              <span>已显示 {visibleRecords.length} / {records.length} 条</span>
+              <button type="button" onClick={() => setVisibleCount((c) => c + 30)} className="cursor-pointer rounded-lg bg-[#d4af61] px-3 py-1.5 font-semibold text-[#102220]">
+                再加载 30 条
+              </button>
+              <button type="button" onClick={() => setVisibleCount(records.length)} className="cursor-pointer rounded-lg border border-[#d1aa5e]/35 px-3 py-1.5 text-[#f0d38d] hover:border-[#d4af61]">
+                全部展开
+              </button>
+            </div>
+          )}
         </div>
       )}
     </section>

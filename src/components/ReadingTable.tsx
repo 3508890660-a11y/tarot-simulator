@@ -24,8 +24,27 @@ import { SpreadPickerModal } from './SpreadPickerModal';
 import { Astrolabe } from './Astrolabe';
 import { Starfield } from './Starfield';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
+import { TABLE_SESSION_KEY, parseTableSessionRaw, type PersistedTableSession, type TableSanitizeOptions } from '@/lib/tableSession';
+import { idbGet, schedulePersist } from '@/lib/persistentStore';
 
 type Phase = 'idle' | 'shuffling' | 'drawing';
+
+function buildTableSessionOpts(deckPool: DeckPool): TableSanitizeOptions {
+  return {
+    positionIdsFor: (id) => SPREADS.find((s) => s.id === id)?.positions.map((p) => p.id) ?? null,
+    availablePool: shuffle(poolCardIds(deckPool)),
+    defaultSessionId: makeId(),
+    defaultDate: new Date().toISOString(),
+  };
+}
+
+function readLocalBootSession(deckPool: DeckPool): PersistedTableSession | null {
+  try {
+    return parseTableSessionRaw(localStorage.getItem(TABLE_SESSION_KEY), buildTableSessionOpts(deckPool));
+  } catch {
+    return null;
+  }
+}
 
 interface Props {
   onUpsertRecord: (r: ReadingRecord) => void;
@@ -111,19 +130,20 @@ export const ReadingTable: React.FC<Props> = ({
   onArchiveDraw,
 }) => {
   const [spreadId, setSpreadId] = useLocalStorage<SpreadId>('astral-spread-id', 'three');
-  const [question, setQuestion] = useState('');
-  const [aiReading, setAiReading] = useState('');
-  const [optionA, setOptionA] = useState('选项 A');
-  const [optionB, setOptionB] = useState('选项 B');
-  const [optionC, setOptionC] = useState('选项 C');
   const [reversedRatio, setReversedRatio] = useLocalStorage<number>('astral-reversed-ratio', 35);
   const [reversedRandom, setReversedRandom] = useLocalStorage<boolean>('astral-reversed-random', false);
   const [deckPool, setDeckPool] = useLocalStorage<DeckPool>('astral-deck-pool', 'all');
-  const [phase, setPhase] = useState<Phase>('idle');
-  const [remainingDeck, setRemainingDeck] = useState<number[]>(() => shuffle(poolCardIds(deckPool)));
-  const [drawn, setDrawn] = useState<DrawnCard[]>([]);
-  const [sessionId, setSessionId] = useState(() => makeId());
-  const [sessionDate, setSessionDate] = useState(() => new Date().toISOString());
+  const [bootSession] = useState<PersistedTableSession | null>(() => readLocalBootSession(deckPool));
+  const [question, setQuestion] = useState(() => bootSession?.question ?? '');
+  const [aiReading, setAiReading] = useState(() => bootSession?.aiReading ?? '');
+  const [optionA, setOptionA] = useState(() => bootSession?.optionA ?? '选项 A');
+  const [optionB, setOptionB] = useState(() => bootSession?.optionB ?? '选项 B');
+  const [optionC, setOptionC] = useState(() => bootSession?.optionC ?? '选项 C');
+  const [phase, setPhase] = useState<Phase>(() => bootSession?.phase ?? 'idle');
+  const [remainingDeck, setRemainingDeck] = useState<number[]>(() => (bootSession ? bootSession.remainingDeck : shuffle(poolCardIds(deckPool))));
+  const [drawn, setDrawn] = useState<DrawnCard[]>(() => (bootSession ? bootSession.drawn : []));
+  const [sessionId, setSessionId] = useState(() => bootSession?.sessionId ?? makeId());
+  const [sessionDate, setSessionDate] = useState(() => bootSession?.sessionDate ?? new Date().toISOString());
   const [notice, setNotice] = useState('');
   const [copied, setCopied] = useState(false);
   const [cutFlash, setCutFlash] = useState(0);
@@ -152,6 +172,46 @@ export const ReadingTable: React.FC<Props> = ({
     };
   }, []);
 
+  const userInteractedRef = useRef(false);
+
+  // 持久化桌面牌局：刷新或意外关闭标签后原样恢复（已抽未翻的牌、正逆位、剩余牌序全部保留）
+  useEffect(() => {
+    const payload: PersistedTableSession = {
+      spreadId, question, aiReading, optionA, optionB, optionC, phase,
+      remainingDeck, drawn, sessionId, sessionDate,
+    };
+    schedulePersist(TABLE_SESSION_KEY, JSON.stringify(payload), true);
+  }, [spreadId, question, aiReading, optionA, optionB, optionC, phase, remainingDeck, drawn, sessionId, sessionDate]);
+
+  // 若 localStorage 镜像写满缺失，尝试从 IndexedDB 找回桌面牌局（不覆盖挂载后用户的新操作）
+  useEffect(() => {
+
+    if (bootSession && bootSession.drawn.length > 0) {
+      const t = window.setTimeout(() => showNotice('已恢复刷新前桌面上的牌局，未翻开的牌保持原样'), 300);
+      return () => window.clearTimeout(t);
+    }
+    let cancelled = false;
+    idbGet(TABLE_SESSION_KEY).then((raw) => {
+      if (cancelled || userInteractedRef.current) return;
+      const fromIdb = parseTableSessionRaw(raw, buildTableSessionOpts(deckPool));
+      if (!fromIdb || (fromIdb.drawn.length === 0 && !fromIdb.question.trim())) return;
+      setSpreadId(fromIdb.spreadId as SpreadId);
+      setQuestion(fromIdb.question);
+      setAiReading(fromIdb.aiReading);
+      setOptionA(fromIdb.optionA);
+      setOptionB(fromIdb.optionB);
+      setOptionC(fromIdb.optionC);
+      setDrawn(fromIdb.drawn);
+      setRemainingDeck(fromIdb.remainingDeck);
+      setSessionId(fromIdb.sessionId);
+      setSessionDate(fromIdb.sessionDate);
+      setPhase(fromIdb.phase);
+      if (fromIdb.drawn.length > 0) showNotice('已从 IndexedDB 大容量存储恢复上次桌面牌局');
+    }).catch(() => { /* ignore */ });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     const el = fanWrapRef.current;
     if (!el) return;
@@ -163,12 +223,13 @@ export const ReadingTable: React.FC<Props> = ({
   }, [phase, drawn.length]);
 
   useEffect(() => {
-    if (spreadRequest) changeSpread(spreadRequest.spreadId);
+    if (spreadRequest) { userInteractedRef.current = true; changeSpread(spreadRequest.spreadId); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spreadRequest]);
 
   useEffect(() => {
     if (!tableDrawRequest) return;
+    userInteractedRef.current = true;
     if (timerRef.current) window.clearTimeout(timerRef.current);
     setSpreadId(tableDrawRequest.spreadId);
     const cardsCopy = tableDrawRequest.cards.map((c) => ({ ...c }));
@@ -211,6 +272,7 @@ export const ReadingTable: React.FC<Props> = ({
   // Load a record from History tab
   useEffect(() => {
     if (!loadRecord) return;
+    userInteractedRef.current = true;
     const { record } = loadRecord;
     if (timerRef.current) window.clearTimeout(timerRef.current);
     setSpreadId(record.spreadId);
@@ -238,6 +300,7 @@ export const ReadingTable: React.FC<Props> = ({
   }, []);
 
   const startShuffle = useCallback(() => {
+    userInteractedRef.current = true;
     const deck = shuffle(poolIds);
     setDrawn([]);
     onProjectPatch({ choices: {}, chapterCardKey: '' });
@@ -268,6 +331,7 @@ export const ReadingTable: React.FC<Props> = ({
   }, [deckPool, drawn, phase, setDeckPool, showNotice]);
 
   const changeSpread = useCallback((next: SpreadId) => {
+    userInteractedRef.current = true;
     setSpreadId(next);
     setDrawn([]);
     onProjectPatch({ choices: {} });
@@ -292,6 +356,7 @@ export const ReadingTable: React.FC<Props> = ({
   }), [reversedRatio, reversedRandom]);
 
   const drawIntoPosition = useCallback((deckIdx: number, positionId: string) => {
+    userInteractedRef.current = true;
     if (phase !== 'drawing') return;
     if (drawn.some((d) => d.positionId === positionId)) return;
     const cardId = remainingDeck[deckIdx];

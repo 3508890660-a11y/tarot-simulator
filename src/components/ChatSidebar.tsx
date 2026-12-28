@@ -15,6 +15,7 @@ import { TextExpandModal } from './TextExpandModal';
 import { WebSearchSettingsModal } from './WebSearchSettingsModal';
 import { loadWebSearchSettings, prepareAutoBookContext, extractBookTitles } from '@/lib/webSearch';
 import { AGENT_TOOLS_PROMPT, restoreToolUndoSnapshot, parseToolCalls, stripIncompleteToolText, executeProjectTools, buildToolFeedbackPrompt, type AgentWorkspaceCommand, type ToolRunLog, type ToolCallSpec } from '@/lib/agentTools';
+import { SECTION_LABELS, diffSnapshotKeys, extractSnapshotPayload, type SnapshotSectionKey } from '@/lib/versions';
 
 type ApplyKey =
   | 'ironAppend' | 'ironReplace'
@@ -104,6 +105,16 @@ interface Props {
   bookShelf?: BookShelfBundle;
   records?: ReadingRecord[];
   getLiveTable?: () => LiveTableSnapshot | null;
+  /** AI 或快捷写入即将修改内容区块前触发：把修改前的项目状态存为持久版本快照 */
+  onAutoSnapshot?: (beforeProject: CreativeProject, label: string) => void;
+}
+
+function buildSnapshotLabelForChange(before: CreativeProject, after: CreativeProject, prefix: string): string | null {
+  const keys = diffSnapshotKeys(extractSnapshotPayload(before), extractSnapshotPayload(after));
+  if (keys.length === 0) return null;
+  const names = keys.slice(0, 3).map((k) => SECTION_LABELS[k as SnapshotSectionKey] || k);
+  const suffix = keys.length > 3 ? ` 等 ${keys.length} 处` : '';
+  return `${prefix}：${names.join('、')}${suffix}`;
 }
 
 /** 存入聊天记录与界面的工具卡片只保留预览摘要，完整读取原文只在当轮工具循环发给模型，避免占用后续上下文与 localStorage */
@@ -114,7 +125,7 @@ function compactToolRuns(runs: ToolRunLog[]): ToolRunLog[] {
   }));
 }
 
-export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorkspaceCommand, bookShelf, records = [], getLiveTable }) => {
+export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorkspaceCommand, bookShelf, records = [], getLiveTable, onAutoSnapshot }) => {
   const { open, closeChat, preset } = useChatSidebar();
   const { settings, apiKey, openSettings, updateSettings } = useApiSettings();
   const [streamingText, setStreamingText] = useState('');
@@ -147,6 +158,10 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
   const sendRef = useRef<(text: string, retry?: boolean) => Promise<void>>(async () => {});
 
   const messages = project.aiChat || [];
+  const [visibleMsgCount, setVisibleMsgCount] = useState(40);
+  useEffect(() => { setVisibleMsgCount(40); }, [bookShelf?.activeBookId]);
+  const visibleMessages = useMemo(() => messages.slice(Math.max(0, messages.length - visibleMsgCount)), [messages, visibleMsgCount]);
+  const hiddenMsgCount = Math.max(0, messages.length - visibleMessages.length);
   const isLocalEndpoint = /localhost|127\.0\.0.1/.test(settings.baseUrl);
 
   const makeReadCtx = (proj: CreativeProject): ReadToolContext => {
@@ -214,7 +229,7 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
 
     if (appendUser) {
       const uMsg: AiChatMessage = { id: makeId(), role: 'user', content: promptText.trim(), createdAt: new Date().toISOString() };
-      onUpdateProject((prev) => ({ ...prev, aiChat: [...(prev.aiChat || []), uMsg].slice(-50) }));
+      onUpdateProject((prev) => ({ ...prev, aiChat: [...(prev.aiChat || []), uMsg] }));
     }
 
     const controller = new AbortController();
@@ -248,7 +263,7 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
         const list = prev.aiChat || [];
         return list.some((x) => x.id === turnMsgId)
           ? { ...prev, aiChat: list.map((x) => x.id === turnMsgId ? { ...x, ...msg } : x) }
-          : { ...prev, aiChat: [...list, msg].slice(-50) };
+          : { ...prev, aiChat: [...list, msg] };
       });
     };
 
@@ -308,13 +323,20 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
           break;
         }
 
-        // 记录首次工具执行前的快照（一键撤销本轮全部 AI 改动）
+        const exec = executeProjectTools(projectRef.current, parsed.calls, makeReadCtx(projectRef.current));
+
+        // 记录首次工具执行前的快照（一键撤销本轮全部 AI 改动 + 持久化到版本历史）
         if (!turnUndoSaved && parsed.calls.some((c) => !isReadToolName(c.name))) {
           try { setUndoSnapshot(JSON.parse(JSON.stringify(projectRef.current)) as CreativeProject); } catch { /* ignore */ }
+          if (onAutoSnapshot) {
+            try {
+              const label = buildSnapshotLabelForChange(projectRef.current, exec.nextProject, 'AI 修改前自动备份');
+              if (label) onAutoSnapshot(projectRef.current, label);
+            } catch { /* 快照失败不阻塞工具执行 */ }
+          }
           turnUndoSaved = true;
         }
 
-        const exec = executeProjectTools(projectRef.current, parsed.calls, makeReadCtx(projectRef.current));
         projectRef.current = exec.nextProject;
         onUpdateProject(() => exec.nextProject);
         for (const cmd of exec.workspaceCmds) {
@@ -341,7 +363,7 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
         const list = prev.aiChat || [];
         return list.some((x) => x.id === turnMsgId)
           ? { ...prev, aiChat: list.map((x) => x.id === turnMsgId ? finalMsg : x) }
-          : { ...prev, aiChat: [...list, finalMsg].slice(-50) };
+          : { ...prev, aiChat: [...list, finalMsg] };
       });
       if (turnLogs.length > 0) {
         const hasW = turnLogs.some((l) => l.kind !== 'read');
@@ -368,7 +390,7 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
           const list = prev.aiChat || [];
           return list.some((x) => x.id === turnMsgId)
             ? { ...prev, aiChat: list.map((x) => x.id === turnMsgId ? aMsg : x) }
-            : { ...prev, aiChat: [...list, aMsg].slice(-50) };
+            : { ...prev, aiChat: [...list, aMsg] };
         });
         if (manualStop) notify('已手动停止，并保留了已生成内容；点「继续写」可接着写');
         else setError(`生成中途超时，已为你保留已写出的部分（下方消息可点「继续写」接着写）。\n${(e as Error).message}`);
@@ -425,7 +447,7 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
           if (flags.interrupted) next.interrupted = true;
           if (flags.truncated) next.truncated = true;
           return next;
-        }).slice(-50),
+        }),
       }));
     };
 
@@ -477,6 +499,9 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
   const doApply = (key: ApplyKey, content: string) => {
     const opt = APPLY_OPTIONS.find((o) => o.key === key);
     if (!opt) return;
+    if (opt.replace && onAutoSnapshot) {
+      try { onAutoSnapshot(projectRef.current, `快捷替换「${opt.fieldLabel}」前自动备份`); } catch { /* ignore */ }
+    }
     onUpdateProject((prev) => {
       const next = { ...prev };
       switch (key) {
@@ -648,7 +673,19 @@ export const ChatSidebar: React.FC<Props> = ({ project, onUpdateProject, onWorks
             </div>
           )}
 
-          {messages.map((m) => {
+          {hiddenMsgCount > 0 && (
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                onClick={() => setVisibleMsgCount((c) => c + 50)}
+                className="cursor-pointer rounded-full border border-[#d1aa5e]/30 bg-[#122422] px-3 py-1.5 text-[11px] text-[#e8c77e] hover:border-[#d4af61]"
+              >
+                加载更早的 {Math.min(50, hiddenMsgCount)} 条对话（已折叠 {hiddenMsgCount} 条 / 共 {messages.length} 条）
+              </button>
+            </div>
+          )}
+
+          {visibleMessages.map((m) => {
             const isContinuingThis = running && continuingId === m.id;
             const needsContinue = Boolean(m.interrupted || m.truncated);
             return (

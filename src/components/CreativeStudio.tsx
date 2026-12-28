@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ShieldCheck, BookOpenCheck, SlidersHorizontal, FilePenLine, Plus, Trash2, Copy, Download, Upload, Sparkles, ArrowRight, Check, Layers, Globe } from 'lucide-react';
+import { ShieldCheck, BookOpenCheck, SlidersHorizontal, FilePenLine, Plus, Trash2, Copy, Download, Upload, Sparkles, ArrowRight, Check, Layers, Globe, History } from 'lucide-react';
 import type { CreativeProject, CreativeStage, ClueStatus, LockKind, DrawArchiveItem } from '@/types/creative';
 import type { SpreadId } from '@/types/tarot';
 import { getSpread } from '@/data/spreads';
@@ -19,6 +19,8 @@ import { DraftAnnotationEditor } from './DraftAnnotationEditor';
 import { LockedSummaryCard } from './LockedSummaryCard';
 import { useChatSidebar } from './ChatSidebarContext';
 import type { BookShelfBundle } from '@/lib/bookshelf';
+import { VersionHistoryModal } from './VersionHistoryModal';
+import type { BookVersionSnapshot, SnapshotReason } from '@/lib/versions';
 
 export type StudioTab = 'locks' | 'world' | 'ledger' | 'draws' | 'style' | 'draft';
 
@@ -31,6 +33,12 @@ interface Props {
   tabRequest?: { tab: StudioTab; nonce: number } | null;
   bookShelf?: BookShelfBundle;
   onOpenDrawOnTable?: (item: DrawArchiveItem) => void;
+  versions?: BookVersionSnapshot[];
+  onCreateVersionSnapshot?: (label: string, reason: SnapshotReason) => void;
+  onRestoreVersionSnapshot?: (snap: BookVersionSnapshot) => void;
+  onTogglePinVersion?: (id: string) => void;
+  onDeleteVersion?: (id: string) => void;
+  onRenameVersion?: (id: string, label: string) => void;
 }
 
 const LOCK_KINDS: LockKind[] = ['名字锁', '道具/线索锁', '心理刻度锁', '词语禁令'];
@@ -49,7 +57,9 @@ async function copyText(text: string): Promise<void> {
   }
 }
 
-export const CreativeStudio: React.FC<Props> = ({ project, onUpdate, onReplaceProject, onGoDraw, tabRequest, bookShelf, onOpenDrawOnTable }) => {
+export const CreativeStudio: React.FC<Props> = ({ project, onUpdate, onReplaceProject, onGoDraw, tabRequest, bookShelf, onOpenDrawOnTable, versions = [], onCreateVersionSnapshot, onRestoreVersionSnapshot, onTogglePinVersion, onDeleteVersion, onRenameVersion }) => {
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [visibleDraws, setVisibleDraws] = useState(12);
   const [tab, setTab] = useState<StudioTab>('locks');
   const { openChat } = useChatSidebar();
   useEffect(() => {
@@ -92,8 +102,9 @@ export const CreativeStudio: React.FC<Props> = ({ project, onUpdate, onReplacePr
       const text = await file.text();
       const json = JSON.parse(text);
       const merged = mergeCreativeProject(json);
+      if (onCreateVersionSnapshot) onCreateVersionSnapshot(`导入备份前自动备份`, 'import');
       onReplaceProject(merged);
-      toast('已从 JSON 备份恢复到当前选中的这本书');
+      toast('已从 JSON 备份恢复到当前选中的这本书（导入前的内容已自动存入历史版本快照）');
     } catch {
       toast('备份文件格式不正确，未做任何修改');
     }
@@ -149,6 +160,16 @@ export const CreativeStudio: React.FC<Props> = ({ project, onUpdate, onReplacePr
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <input ref={fileRef} type="file" accept=".json,application/json" onChange={handleImportFile} className="hidden" aria-label="导入项目 JSON 备份文件" />
+            <button
+              type="button"
+              onClick={() => setVersionsOpen(true)}
+              aria-label="打开本书历史版本快照"
+              title="查看历史版本快照、对比差异或一键回滚（AI 改稿前也会自动存快照）"
+              className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-[#8fd3c8]/35 px-3 py-2 text-xs text-[#bfece2] transition hover:border-[#8fd3c8] sm:min-h-0"
+            >
+              <History size={13} /> 历史版本
+              {versions.length > 0 && <span className="rounded-full bg-[#8fd3c8]/20 px-1.5 text-[10px] text-[#bfece2]">{versions.length}</span>}
+            </button>
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
@@ -348,7 +369,7 @@ export const CreativeStudio: React.FC<Props> = ({ project, onUpdate, onReplacePr
         <section className="gold-frame space-y-4 rounded-2xl bg-[#122422] p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-bold text-[#f3e4bf]">本书抽牌档案（创作模式下每局全翻后自动归档，最多保留 30 局）</h3>
+              <h3 className="text-base font-bold text-[#f3e4bf]">本书抽牌档案（创作模式下每局全翻后自动归档，不限数量 · 大容量本地存储）</h3>
               <p className="mt-1 text-xs text-[#bfb399]">开题星盘、分卷起承转合、六芒星世界观与章节心理牌都会按阶段保存在当前这本书里，不再因为下一次抽牌而覆盖丢失。</p>
             </div>
             <div className="flex flex-wrap gap-2 text-xs">
@@ -360,7 +381,7 @@ export const CreativeStudio: React.FC<Props> = ({ project, onUpdate, onReplacePr
             <p className="rounded-xl border border-dashed border-[#d1aa5e]/30 bg-black/20 p-8 text-center text-xs text-[#8f8672]">这本书还没有抽牌档案。去牌桌切到「小说创作 · 结构约束」抽一组并翻开全部牌面后，会自动出现在这里。</p>
           ) : (
             <div className="space-y-3">
-              {(project.drawArchive || []).map((item) => {
+              {(project.drawArchive || []).slice(0, visibleDraws).map((item) => {
                 const sp = getSpread(item.spreadId);
                 const stageLabel = item.stage === 'premise' ? '开题' : item.stage === 'volume' ? '分卷' : '分章';
                 return (
@@ -389,6 +410,13 @@ export const CreativeStudio: React.FC<Props> = ({ project, onUpdate, onReplacePr
                   </div>
                 );
               })}
+              {(project.drawArchive || []).length > visibleDraws && (
+                <div className="flex flex-wrap items-center justify-center gap-3 rounded-xl border border-[#d1aa5e]/20 bg-[#0d1b19] py-3 text-xs text-[#bfb399]">
+                  <span>已显示 {Math.min(visibleDraws, project.drawArchive.length)} / {project.drawArchive.length} 局</span>
+                  <button type="button" onClick={() => setVisibleDraws((c) => c + 20)} className="cursor-pointer rounded-lg bg-[#d4af61] px-3 py-1.5 font-semibold text-[#102220]">再显示 20 局</button>
+                  <button type="button" onClick={() => setVisibleDraws(project.drawArchive.length)} className="cursor-pointer rounded-lg border border-[#d1aa5e]/35 px-3 py-1.5 text-[#f0d38d] hover:border-[#d4af61]">全部展开</button>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -870,11 +898,23 @@ export const CreativeStudio: React.FC<Props> = ({ project, onUpdate, onReplacePr
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#d1aa5e]/20 bg-[#122422] px-5 py-4 text-xs text-[#bfb399]">
-        <span className="flex items-center gap-1.5"><Check size={13} className="text-[#8fd3c8]" /> 所有铁律、账本与草稿自动保存在当前浏览器；清除浏览器数据前请先点上方「备份 JSON」或「导出外部账本」。</span>
+        <span className="flex items-center gap-1.5"><Check size={13} className="text-[#8fd3c8]" /> 所有铁律、账本、草稿与历史版本自动保存在当前浏览器 IndexedDB 大容量存储（右上角可查看保存状态）；清理浏览器数据会清空本地存档，重要定稿请先「备份 JSON」或点右上角保存徽标「下载全量备份」。</span>
         <button type="button" onClick={() => onGoDraw('qicheng', 'volume')} className="inline-flex cursor-pointer items-center gap-1 font-semibold text-[#e8c77e] hover:underline">
           去牌桌抽起承转合 <ArrowRight size={12} />
         </button>
       </div>
+
+      <VersionHistoryModal
+        open={versionsOpen}
+        onClose={() => setVersionsOpen(false)}
+        project={project}
+        versions={versions}
+        onCreateSnapshot={(label, reason) => onCreateVersionSnapshot?.(label, reason)}
+        onRestoreSnapshot={(snap) => onRestoreVersionSnapshot?.(snap)}
+        onTogglePin={(id) => onTogglePinVersion?.(id)}
+        onDeleteSnapshot={(id) => onDeleteVersion?.(id)}
+        onRenameSnapshot={(id, label) => onRenameVersion?.(id, label)}
+      />
     </div>
   );
 };
