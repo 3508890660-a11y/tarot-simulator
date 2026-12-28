@@ -55,6 +55,14 @@ export interface DrawArchiveItem {
 
 export type CharacterRoleType = '主角' | '核心配角' | '反派' | '对手' | '群像配角';
 
+export interface ChatThread {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: AiChatMessage[];
+}
+
 export interface CharacterCard {
   id: string;
   name: string; // 姓名或代号
@@ -169,7 +177,9 @@ export interface CreativeProject {
   draftNotes: DraftNote[]; // 结构化段落批注（自动嵌入模板 C）
   draftAiReport: string; // 模板 C 最近一次 AI 返回报告留档
   drawArchive: DrawArchiveItem[]; // 创作抽牌档案（供工作台回看/带回牌桌）
-  aiChat: AiChatMessage[]; // AI 对话侧边栏历史（按书隔离保存）
+  aiChat: AiChatMessage[]; // 当前活跃聊天线程的实时消息（与 activeChatThreadId 对应的 chatThreads 条目双向同步）
+  chatThreads: ChatThread[]; // 一本书下的多个聊天线程（各自独立上下文与消息记录）
+  activeChatThreadId: string;
 }
 
 export const DEFAULT_CREATIVE_PROJECT: CreativeProject = {
@@ -221,4 +231,6 @@ export const DEFAULT_CREATIVE_PROJECT: CreativeProject = {
   draftAiReport: '',
   drawArchive: [],
   aiChat: [],
+  chatThreads: [],
+  activeChatThreadId: '',
 };

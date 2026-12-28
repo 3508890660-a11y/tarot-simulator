@@ -3,6 +3,7 @@ import { DEFAULT_CREATIVE_PROJECT } from '@/types/creative';
 import { inferWorldMode } from './worldDimensions';
 import { reconcileChapters, CHAPTER_STATUS_META } from './chapters';
 import { sanitizeCharacterCard } from './characters';
+import { reconcileChatThreads, sanitizeAiChatMessages } from './chatThreads';
 
 /** 对 localStorage、IndexedDB 或导入 JSON 做字段兜底合并，防止缺失字段/类型不符导致页面崩溃 */
 export function mergeCreativeProject(raw: unknown): CreativeProject {
@@ -131,28 +132,13 @@ export function mergeCreativeProject(raw: unknown): CreativeProject {
           };
         })
       : [],
-    aiChat: Array.isArray(r.aiChat)
-      ? r.aiChat.filter((x) => x && typeof x === 'object' && typeof (x as Record<string, unknown>).content === 'string' && ((x as Record<string, unknown>).role === 'user' || (x as Record<string, unknown>).role === 'assistant')).map((x) => {
-          const o = x as Record<string, unknown>;
-          const rawContent = o.content as string;
-          const legacyPartial = rawContent.match(/^(.*?)\n\n\*（已手动停止，以上为已生成片段，可直接采纳或继续修改）\*$/s);
-          const content = legacyPartial ? legacyPartial[1] : rawContent;
-          const interrupted = o.interrupted === true || Boolean(legacyPartial);
-          const truncated = o.truncated === true;
-          return {
-            id: typeof o.id === 'string' ? o.id : Math.random().toString(36).slice(2),
-            role: o.role as 'user' | 'assistant',
-            content,
-            createdAt: typeof o.createdAt === 'string' ? o.createdAt : new Date().toISOString(),
-            ...(interrupted ? { interrupted: true } : {}),
-            ...(truncated ? { truncated: true } : {}),
-            ...(Array.isArray(o.toolRuns) ? { toolRuns: o.toolRuns.filter((tr): tr is { name: string; summary?: unknown; ok?: unknown; result?: unknown } => Boolean(tr && typeof tr === 'object' && typeof (tr as { name?: unknown }).name === 'string')).map((tr) => ({ name: tr.name, summary: String(tr.summary || ''), ok: Boolean(tr.ok), result: String(tr.result || ''), ...((tr as { kind?: unknown }).kind === 'read' ? { kind: 'read' as const } : {}) })).slice(0, 20) } : {}),
-          };
-        })
-      : [],
+    aiChat: sanitizeAiChatMessages(r.aiChat),
+    chatThreads: [],
+    activeChatThreadId: '',
   };
   const { chapters, activeChapterId } = reconcileChapters(r.chapters, r.activeChapterId, base);
-  return { ...base, chapters, activeChapterId };
+  const { chatThreads, activeChatThreadId } = reconcileChatThreads(r.chatThreads, r.activeChatThreadId, base.aiChat);
+  return { ...base, chapters, activeChapterId, chatThreads, activeChatThreadId };
 }
 
 export function formatProjectLedgerMarkdown(project: CreativeProject): string {

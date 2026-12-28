@@ -81,7 +81,7 @@ export function App() {
       const prev = mergeBookshelf(prevRaw);
       return {
         ...prev,
-        books: prev.books.map((b) => b.id === prev.activeBookId ? { ...b, project: updater(mergeCreativeProject(b.project)), updatedAt: new Date().toISOString() } : b),
+        books: prev.books.map((b) => b.id === prev.activeBookId ? { ...b, project: mergeCreativeProject(updater(mergeCreativeProject(b.project))), updatedAt: new Date().toISOString() } : b),
       };
     });
   }, [setRawShelf]);

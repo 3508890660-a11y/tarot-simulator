@@ -336,3 +336,82 @@ test('抽牌档案保留 aiReading 与拍板备注 note，纯空白字段不落�
   assert.equal(afterUpd.characters[0].desire, '新欲望');
   assert.equal(removeCharacterCard(afterUpd, afterUpd.characters[0].id).characters.length, 0);
 });
+
+import { paginateSectionText, executeReadTool } from '../src/lib/agentReadTools';
+import { createChatThread, switchChatThread, renameChatThread, deleteChatThread } from '../src/lib/chatThreads';
+
+test('paginateSectionText 纯分页：边界、nextOffset 与越界 offset 精确处理', () => {
+  const t = 'abcdefghijklmnopqrst'; // 20 字符
+  const p1 = paginateSectionText(t, 0, 8);
+  assert.deepEqual([p1.start, p1.end, p1.nextOffset, p1.hasMore], [0, 8, 8, true]);
+  assert.equal(p1.slice, 'abcdefgh');
+  const p2 = paginateSectionText(t, p1.nextOffset, 8);
+  assert.equal(p2.slice, 'ijklmnop');
+  assert.equal(p2.nextOffset, 16);
+  const p3 = paginateSectionText(t, p2.nextOffset, 8);
+  assert.equal(p3.slice, 'qrst');
+  assert.equal(p3.hasMore, false);
+  assert.equal(p3.nextOffset, 20);
+
+  const over = paginateSectionText(t, 999, 8);
+  assert.equal(over.start, 20);
+  assert.equal(over.slice, '');
+  assert.equal(over.hasMore, false);
+
+  const neg = paginateSectionText(t, -5, 5);
+  assert.equal(neg.start, 0);
+  assert.equal(neg.slice, 'abcde');
+});
+
+test('read_project_sections 支持 offset 续读且 character 与 characters 别名不串线', () => {
+  const longText = 'ABCD'.repeat(3000) + 'END_MARK'; // 12008 字
+  const proj = mergeCreativeProject({ ...DEFAULT_CREATIVE_PROJECT, povCharacter: '夏栀', draftEdited: longText, characters: [{ ...createCharacterCard({ name: '沈聿', desire: '藏秘密' }) }] });
+  const r1 = executeReadTool({ name: 'read_project_sections', args: { sections: ['draftEdited'], offset: 0, maxChars: 2000 } }, proj);
+  assert.ok(r1.ok);
+  assert.ok(r1.result.includes('offset: '), '分页结果给出精确续读 offset');
+  const m = r1.result.match(/offset: (\d+)/);
+  assert.ok(m);
+  const nextOff = Number(m![1]);
+  assert.ok(nextOff > 0 && nextOff < longText.length);
+  const r2 = executeReadTool({ name: 'read_project_sections', args: { sections: ['draftEdited'], offset: nextOff, maxChars: 2000 } }, proj);
+  assert.ok(r2.result.includes(`［第 ${nextOff + 1}–`), '第二次读取从上次结束位置开始而非从头读');
+  assert.ok(!r2.result.includes('［第 1–'));
+
+  // 别名消歧：character（单数）仍读视角角色与人设缺陷，characters 读角色档案卡
+  const single = executeReadTool({ name: 'read_project_sections', args: { sections: ['character'] } }, proj);
+  assert.ok(single.result.includes('视角角色：夏栀') && !single.result.includes('沈聿'), 'character 不被 characters 覆盖');
+  const plural = executeReadTool({ name: 'read_project_sections', args: { sections: ['characters'] } }, proj);
+  assert.ok(plural.result.includes('沈聿') && plural.result.includes('角色档案卡'));
+});
+
+test('多聊天线程：旧对话归入默认线程、新建/切换/重命名/删除均隔离上下文', () => {
+  const legacyChat = Array.from({ length: 60 }, (_, i) => ({ id: 'm' + i, role: 'user' as const, content: '旧消息' + i, createdAt: 't' }));
+  const legacy = mergeCreativeProject({ ...DEFAULT_CREATIVE_PROJECT, aiChat: legacyChat });
+  assert.equal(legacy.chatThreads.length, 1);
+  assert.equal(legacy.chatThreads[0].title, '默认对话');
+  assert.equal(legacy.chatThreads[0].messages.length, 60, '旧 60 条对话迁移进默认线程且不被截断');
+  assert.equal(legacy.aiChat.length, 60);
+
+  const p2 = createChatThread(legacy, '开题脑洞');
+  assert.equal(p2.chatThreads.length, 2);
+  assert.equal(p2.aiChat.length, 0, '新线程初始消息为空');
+  assert.equal(p2.chatThreads[0].messages.length, 60, '切走后旧线程消息保留在 chatThreads');
+
+  const p2WithMsg = mergeCreativeProject({ ...p2, aiChat: [{ id: 'n1', role: 'user', content: '新线程的第一条', createdAt: 't2' }] });
+  assert.equal(p2WithMsg.chatThreads[1].messages.length, 1);
+  assert.equal(p2WithMsg.chatThreads[0].messages.length, 60, '新线程写消息不污染默认线程');
+
+  const renamed = renameChatThread(p2WithMsg, p2WithMsg.activeChatThreadId, '  分卷细纲讨论  ');
+  assert.equal(renamed.chatThreads[1].title, '分卷细纲讨论');
+
+  const backToOld = switchChatThread(renamed, legacy.activeChatThreadId);
+  assert.equal(backToOld.aiChat.length, 60);
+  assert.equal(backToOld.aiChat[59].content, '旧消息59');
+
+  // 删除当前默认线程 → 切到「分卷细纲讨论」并保留其消息
+  const afterDel = deleteChatThread(backToOld, backToOld.activeChatThreadId);
+  assert.equal(afterDel.chatThreads.length, 1);
+  assert.equal(afterDel.aiChat.length, 1);
+  assert.equal(afterDel.aiChat[0].content, '新线程的第一条');
+  assert.equal(deleteChatThread(afterDel, afterDel.activeChatThreadId).chatThreads.length, 1, '最后一个线程不可删除');
+});

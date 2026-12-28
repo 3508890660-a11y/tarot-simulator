@@ -224,7 +224,7 @@ export const SECTION_SPECS: SectionSpec[] = [
   },
   {
     id: 'characters', label: '角色档案卡（多角色欲望/心结/口癖/秘密）',
-    aliases: ['characters', 'character', '角色', '角色卡', '角色档案', '人物', '人物卡', '多角色', '角色设定', '人物设定'],
+    aliases: ['characters', '角色', '角色卡', '角色档案', '人物', '人物卡', '多角色', '角色设定', '人物档案', '群像角色'],
     nonempty: (p) => (p.characters || []).length > 0,
     sizeHint: (p) => `${(p.characters || []).length}张卡`,
     render: (p) => {
@@ -431,7 +431,7 @@ export function buildWorkspaceIndex(project: CreativeProject, ctx: ReadToolConte
   const stageLabel = STAGE_LABEL[project.creativeStage] || project.creativeStage;
   const lines: string[] = [
     '【全工作台按需读取索引（只有目录与规模，不含长文全文）】',
-    `当前活跃作品：《${project.bookTitle || '未命名作品'}》｜阶段：${stageLabel}｜世界模式：${project.worldMode === 'realistic' ? '现实/类现实' : '架空/幻想'}｜卷次：${project.volumeUnit}｜章号：${project.chapterNum}｜章节列表共 ${(project.chapters || []).length} 章｜角色档案卡 ${(project.characters || []).length} 张`,
+    `当前活跃作品：《${project.bookTitle || '未命名作品'}》｜阶段：${stageLabel}｜世界模式：${project.worldMode === 'realistic' ? '现实/类现实' : '架空/幻想'}｜卷次：${project.volumeUnit}｜章号：${project.chapterNum}｜章节列表共 ${(project.chapters || []).length} 章｜角色档案卡 ${(project.characters || []).length} 张｜当前聊天线程「${(project.chatThreads || []).find((t) => t.id === project.activeChatThreadId)?.title || '默认对话'}」（共 ${(project.chatThreads || []).length} 个线程）`,
     '当前作品可读区块目录（调用 read_project_sections 时把左侧英文 key 放进 sections 数组即可精准读取；也支持中文别名）：',
     formatSectionDirectory(project),
   ];
@@ -491,6 +491,26 @@ function resolveTargetProject(args: Record<string, unknown>, activeProject: Crea
   };
 }
 
+export interface SectionPageSlice {
+  start: number; // 0-based 起始下标（含）
+  end: number; // 结束下标（不含，最后返回字符下标为 end - 1）
+  total: number;
+  slice: string;
+  hasMore: boolean;
+  nextOffset: number;
+}
+
+/** 纯函数分页：从 offset 起最多截取 maxChars 字，并给出下次续读精确 offset（nextOffset） */
+export function paginateSectionText(text: string, offset: number, maxChars: number): SectionPageSlice {
+  const total = text.length;
+  const start = Math.min(total, Math.max(0, Math.floor(Number.isFinite(offset) ? offset : 0)));
+  const limit = Math.max(1, Math.floor(maxChars));
+  const end = Math.min(total, start + limit);
+  const slice = start >= total ? '' : text.slice(start, end);
+  const hasMore = end < total;
+  return { start, end, total, slice, hasMore, nextOffset: end };
+}
+
 export function executeReadTool(call: ToolCallSpec, activeProject: CreativeProject, ctx: ReadToolContext = {}): ToolRunLog {
   const name = call.name;
   const a = (call.args && typeof call.args === 'object' ? call.args : {}) as Record<string, unknown>;
@@ -531,28 +551,50 @@ export function executeReadTool(call: ToolCallSpec, activeProject: CreativeProje
 
     const chunks: string[] = [];
     const renderedLabels: string[] = [];
+    const offsetParam = Number.isFinite(Number(a.offset)) ? Math.max(0, Math.floor(Number(a.offset))) : 0;
     let used = 0;
     let budgetStopped = false;
     for (const k of keys) {
       const { label, text } = renderSectionByKey(k, target.project, a);
-      const header = `### ${label}（区块 key: ${k.startsWith('__field:') ? k.slice(8) : k}）`;
-      const fullBlock = `${header}\n${text}`;
+      const keyName = k.startsWith('__field:') ? k.slice(8) : k;
       const remaining = budget - used;
-      if (remaining <= 80) { budgetStopped = true; break; }
-      if (fullBlock.length > remaining) {
-        chunks.push(`${header}\n${text.slice(0, Math.max(0, remaining - 160))}\n…（本节共 ${text.length} 字，受本轮 maxChars=${budget} 预算限制截断；如需完整内容请单独只读该区块并调大 maxChars）`);
-        used = budget;
-        budgetStopped = true;
+      if (remaining <= 120) { budgetStopped = true; break; }
+
+      // 预留表头与续读提示空间，确保单块正文切片落在预算内
+      const sliceBudget = Math.max(60, remaining - 260);
+      const page = paginateSectionText(text, offsetParam, sliceBudget);
+      const rangeNote = page.total > 0
+        ? (page.total > sliceBudget || offsetParam > 0 ? `［第 ${page.start + 1}–${page.end} 字 / 共 ${page.total} 字］` : `（共 ${page.total} 字）`)
+        : '';
+      const header = `### ${label}（区块 key: ${keyName}）${rangeNote}`;
+      let body = '';
+      if (page.start >= page.total && page.total > 0) {
+        body = `（offset=${page.start} 已达到或超过本区块总长度 ${page.total} 字，没有更多内容）`;
+      } else if (text.length === 0) {
+        body = text || '（空）';
       } else {
-        chunks.push(fullBlock);
-        used += fullBlock.length;
-        renderedLabels.push(label);
+        body = page.slice;
       }
-      if (budgetStopped) break;
+
+      let contNote = '';
+      if (page.hasMore) {
+        contNote = `\n…（本次已返回第 ${page.start + 1}～${page.end} 字，后面还剩 ${page.total - page.end} 字未读。续读请调用 read_project_sections，传 sections: ["${keyName}"]、offset: ${page.nextOffset}；不要从头重读）`;
+      } else if (offsetParam > 0 && page.total > 0) {
+        contNote = `\n（本区块到此结束，全部 ${page.total} 字已读完）`;
+      }
+
+      chunks.push(`${header}\n${body}${contNote}`);
+      renderedLabels.push(label);
+      used += (header + body + contNote).length;
+
+      // 若本区块还没读完或后面还有区块未装下，标记预算耗尽让循环停止
+      if (page.hasMore || (keys.length > 1 && budget - used < 200 && keys.indexOf(k) < keys.length - 1)) {
+        if (budget - used < 200) budgetStopped = true;
+      }
     }
 
-    const skippedNote = budgetStopped && used >= budget
-      ? `\n\n*（已用完本轮 maxChars 字符预算，后续未列出的区块未返回；请分批调用 read_project_sections 继续读取剩余部分）*` : '';
+    const skippedNote = budgetStopped
+      ? `\n\n*（已接近本轮 maxChars=${budget} 字符预算，后续未列出的区块未返回；请分次调用 read_project_sections 继续读取）*` : '';
     const unknownNote = unknown.length ? `\n\n未识别的区块/字段名：${unknown.join('、')}（请改用目录中的英文 key，如 premiseNotes / ironRules / draftEdited / clues / drawArchive）` : '';
     const ok = renderedLabels.length > 0 || chunks.length > 0;
     return makeLog(
@@ -722,7 +764,7 @@ export const READ_TOOLS_PROMPT = `
 
 可用只读工具列表：
 R1. get_workspace_index — 重新获取最新全工作台目录索引。args: {}（刚改过工作台后想刷新索引时可用）。
-R2. read_project_sections — 按区块 key 定点读取某本书的创作内容（最常用）。args: {"sections": ["区块key1", "区块key2"], "bookId": "可选：书架其他书的 id 或书名（不填默认当前活跃书）", "maxChars": 可选字符上限默认16000, "archiveLimit": 可选，读抽牌档案时返回最近几局（默认10）}
+R2. read_project_sections — 按区块 key 定点读取某本书的创作内容（最常用）。args: {"sections": ["区块key1", "区块key2"], "bookId": "可选：书架其他书的 id 或书名（不填默认当前活跃书）", "maxChars": 可选字符上限默认16000, "offset": 可选起始字符下标默认0（长文分页续读用，建议一次只传1个长区块）, "archiveLimit": 可选，读抽牌档案时返回最近几局（默认10）}
    常用 sections 区块 key：
    - basic（书名/题材/开题种子/想避开的套路）、premiseSummary（立项骨架定稿）、premiseNotes（开题准备笔记）、premiseAll（开题资料整包）
    - volume（本卷目标与走法）、character（视角角色与人设缺陷）、ironRules（大纲铁律）、spoilerLines（边界线 boardline）、infoLocks（知情锁明细）
@@ -731,6 +773,7 @@ R2. read_project_sections — 按区块 key 定点读取某本书的创作内容
    - chapterPlan（本章任务/已知未知信息/上一章结尾/字数与禁用词）、styleRules（文风规则库）、bannedWords、choices（牌位 A/B 拍板）
    - lastDraw（最近一次创作抽牌）、drawArchive（创作抽牌档案）、lastAiOutput（工作台最近一次直连 AI 输出原文）
    - draftInitial（AI 初稿快照）、draftEdited（人工修改稿）、draftAiReport（AI 改稿报告留档）、draftNotes（C 稿段落批注）、draftAll（改稿全流程整包，较长慎用）
+   - chapters（章节列表各章任务与进度）、characters（多角色档案卡）
    也可以直接传单个字段英文名或中文别名（如 "volumeGoal"、"初稿"、"批注"、"伏笔"、"知情锁"）。
 R3. read_table_state — 读取占卜牌桌当前实时状态。args: {"includeMeaning": false(是否附每张已翻牌意要点), "includeAiReading": true(是否附右栏当前 AI 解析全文), "includeUnrevealed": false(默认不偷看未翻开牌面，仅当用户明确要看未翻开牌时才设 true)}
    能读到：当前是日常占卜还是小说创作模式、牌阵名、主题与问题、选项定义、牌堆与逆位设置、每个牌位抽到了什么牌与正逆位、当前已生成的 AI 解析文本。
@@ -741,6 +784,6 @@ R6. read_spread_library — 查询牌阵库结构。args: {"query": "可选：�
 按需读取策略（重要）：
 - 需要哪块读哪块，不要一上来就把 draftAll、全部历史、整副牌库无差别拉全；比如用户问「我这章伏笔有没有漏」，先读 clues + chapterPlan + 相关前文，而不是把全部项目倒出来。
 - 互不依赖的多个读取请求请在**同一条回复里一次性输出多个工具块**（一轮并行执行），减少来回轮数。
-- 长文（如初稿、修改稿）可能有几千字，只需读哪部分就传对应单个区块 key（不要默认拉 draftAll）；如需先粗筛再细读，先用小 maxChars 或目录模式。
+- 长文（如初稿、修改稿）可能有几千字，只需读哪部分就传对应单个区块 key（不要默认拉 draftAll）；若返回末尾提示「续读请传 offset: N」，下一次必须带上同一个 offset: N 精准读后半段（续读时 sections 一次只放这一个区块，不要不带 offset 从头重读浪费上下文）。
 - 本轮已经拿到且没有被你修改过的资料，不要重复调用工具再读一遍；信息足够回答后就直接给用户答案。
 - 只有读取（没有调用写工具）时，你是「查阅了资料」，不要在回复里谎称已经修改或写入了工作台字段。`;
