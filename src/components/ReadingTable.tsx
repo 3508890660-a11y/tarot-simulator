@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Sparkles, Shuffle, Layers, Wand2, RotateCcw, RotateCw, Copy, Download, Save, BookOpen,
   Volume2, VolumeX, Scissors, Check, ChevronLeft, ChevronRight, LayoutGrid, PenLine,
@@ -10,19 +10,20 @@ import type { StudioTab } from './CreativeStudio';
 import { BookSwitcher } from './BookSwitcher';
 import { ALL_CARDS, CARD_BY_ID } from '@/data/cards';
 import { SPREADS, TOPICS, getSpread, findSpread, setCustomSpreadsRegistry } from '@/data/spreads';
-import { CustomSpreadEditorModal } from './CustomSpreadEditorModal';
 import { createBlankCustomSpread, generateCustomSpreadId, isCustomSpreadId, sanitizeCustomSpread, toCustomSpread, uniqueCustomName } from '@/lib/customSpreads';
 import type { SpreadDef } from '@/types/tarot';
 import { makeId, randomInt, rollReversed, rollPureReversed, shuffle } from '@/lib/random';
 import { playCardSound } from '@/lib/sound';
 import { buildOverallReading, formatReadingMarkdown } from '@/lib/interpret';
-import { SpreadAiReadingPanel } from './SpreadAiReadingPanel';
 import { downloadTextFile, formatSpreadOnly, renderSpreadPngBlob } from '@/lib/exportSpread';
 import { useArtMode } from './ArtMode';
-import { CreationJournalPanel } from './CreationJournalPanel';
 import { TarotCard } from './TarotCard';
 import { SpreadBoard } from './SpreadBoard';
-import { MIN_BOARD_ZOOM, MAX_BOARD_ZOOM, clampBoardZoom, computeFitZoom } from '@/lib/boardZoom';
+import { clampBoardZoom, computeFitZoom } from '@/lib/boardZoom';
+import { BoardZoomBar } from './BoardZoomBar';
+const SpreadAiReadingPanel = lazy(() => import('./SpreadAiReadingPanel').then((m) => ({ default: m.SpreadAiReadingPanel })));
+const CreationJournalPanel = lazy(() => import('./CreationJournalPanel').then((m) => ({ default: m.CreationJournalPanel })));
+const CustomSpreadEditorModal = lazy(() => import('./CustomSpreadEditorModal').then((m) => ({ default: m.CustomSpreadEditorModal })));
 import { SpreadMiniDiagram } from './SpreadGeometry';
 import { SpreadPickerModal } from './SpreadPickerModal';
 import { Astrolabe } from './Astrolabe';
@@ -1023,15 +1024,7 @@ export const ReadingTable: React.FC<Props> = ({
           ) : (
             <div className="relative z-10 space-y-4">
               <div ref={boardWrapRef} className="space-y-2" data-board-zoom-wrap="true">
-                <div className="flex flex-wrap items-center justify-end gap-2 text-[11px] text-[#d8ccb2]">
-                  <span className="mr-auto hidden text-[10px] text-[#bfb399] sm:inline">牌布视图（缩放不影响抽牌与导出）</span>
-                  <button type="button" aria-label="缩小牌布" onClick={() => setBoardZoom(clampBoardZoom(safeZoom - 5))} className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[#d1aa5e]/30 text-[#e8cf91] hover:bg-[#d4af61]/15">−</button>
-                  <input type="range" min={MIN_BOARD_ZOOM} max={MAX_BOARD_ZOOM} step={5} value={safeZoom} aria-label="牌布缩放比例" onChange={(e) => setBoardZoom(clampBoardZoom(Number(e.target.value)))} className="h-1.5 w-24 cursor-pointer accent-[#d4af61] sm:w-32" />
-                  <button type="button" aria-label="放大牌布" onClick={() => setBoardZoom(clampBoardZoom(safeZoom + 5))} className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[#d1aa5e]/30 text-[#e8cf91] hover:bg-[#d4af61]/15">＋</button>
-                  <span data-board-zoom-label="true" className="w-11 text-center font-mono text-[#f0d38d]">{safeZoom}%</span>
-                  <button type="button" aria-label="牌布适应屏幕" onClick={handleFitBoard} className="cursor-pointer rounded-md border border-[#8fd3c8]/35 px-2 py-1 text-[#bfece2] hover:bg-[#8fd3c8]/10">适应屏幕</button>
-                  <button type="button" aria-label="重置牌布为100%" onClick={() => setBoardZoom(100)} className="cursor-pointer rounded-md border border-white/15 px-2 py-1 text-[#d8ccb2] hover:bg-white/5">100%</button>
-                </div>
+                <BoardZoomBar zoom={safeZoom} onZoomChange={setBoardZoom} onFit={handleFitBoard} />
                 <div ref={boardInnerRef} data-board-zoom={safeZoom} style={{ zoom: safeZoom / 100 } as React.CSSProperties}>
                   <SpreadBoard
                     spread={spread}
@@ -1196,6 +1189,7 @@ export const ReadingTable: React.FC<Props> = ({
 
           <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
             {mode === 'creation' ? (
+              <Suspense fallback={<div className="p-6 text-center text-xs text-[#e8c77e]">正在加载创作解读面板…</div>}>
               <>
               <CreationJournalPanel
                 spread={spread}
@@ -1251,6 +1245,7 @@ export const ReadingTable: React.FC<Props> = ({
                 showNotice={showNotice}
               />
               </>
+            </Suspense>
             ) : (
             <>
             {question.trim() && (
@@ -1377,6 +1372,7 @@ export const ReadingTable: React.FC<Props> = ({
               </div>
             )}
             {mode === 'fortune' && (
+              <Suspense fallback={<div className="p-6 text-center text-xs text-[#e8c77e]">正在加载 AI 解牌面板…</div>}>
               <SpreadAiReadingPanel
                 spread={spread}
                 cards={drawn}
@@ -1390,6 +1386,7 @@ export const ReadingTable: React.FC<Props> = ({
                 onSaveToRecord={handleSaveAiReading}
                 showNotice={showNotice}
               />
+              </Suspense>
             )}
             </>
             )}
@@ -1491,12 +1488,14 @@ export const ReadingTable: React.FC<Props> = ({
         onDeleteCustom={handleDeleteCustomFromPicker}
       />
       {customEditor && (
-        <CustomSpreadEditorModal
-          key={customEditor.session}
-          initialDraft={customEditor.draft}
-          onSave={handleSaveCustomDraft}
-          onClose={() => setCustomEditor(null)}
-        />
+        <Suspense fallback={null}>
+          <CustomSpreadEditorModal
+            key={customEditor.session}
+            initialDraft={customEditor.draft}
+            onSave={handleSaveCustomDraft}
+            onClose={() => setCustomEditor(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

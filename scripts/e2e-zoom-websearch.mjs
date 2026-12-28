@@ -6,7 +6,7 @@
  * - 独立临时 Chrome profile（CDP 9338），跑完自动清理。
  */
 import { createServer } from 'node:http';
-import { spawn, execSync } from 'node:child_process';
+import { launchChrome, stopChrome } from './e2e-chrome.mjs';
 import { readFileSync, existsSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -130,7 +130,7 @@ true;
 async function openSidebar() {
   const isOpen = await evalJs(`document.querySelector('aside[aria-label="AI 直接对话侧边栏"]')?.classList.contains('translate-x-0')`);
   if (!isOpen) {
-    await evalJs(`document.querySelector('[aria-label="打开 AI 对话侧边栏顶部按钮"]').click(); true;`);
+    await evalJs(`(async () => { document.querySelector('[aria-label="打开 AI 对话侧边栏顶部按钮"]').click(); const t0 = Date.now(); while (!document.querySelector('textarea[aria-label="AI 对话输入框"]') && Date.now() - t0 < 10000) await new Promise(r => setTimeout(r, 60)); return !!document.querySelector('textarea[aria-label="AI 对话输入框"]'); })()`);
     await sleep(400);
   }
 }
@@ -151,11 +151,7 @@ async function main() {
   await new Promise((r) => appServer.listen(APP_PORT, '127.0.0.1', r));
   await new Promise((r) => llmServer.listen(LLM_PORT, '127.0.0.1', r));
   await new Promise((r) => searchServer.listen(SEARCH_PORT, '127.0.0.1', r));
-  chromeProc = spawn('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', [
-    '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
-    `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${profileDir}`,
-    '--no-first-run', '--no-default-browser-check', '--window-size=1440,1000', 'about:blank',
-  ], { stdio: 'ignore' });
+  chromeProc = launchChrome(profileDir, CDP_PORT);
 
   try {
     await waitFor(async () => { try { return (await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`)).ok; } catch { return false; } }, 'Chrome CDP 启动');
@@ -285,7 +281,7 @@ async function main() {
     console.log(`\n牌布缩放与 AI 自主联网全部 ${passed} 组端到端测试通过，且全程仅访问本地搜索桩零真实额度！`);
   } finally {
     try { if (ws) ws.close(); } catch {}
-    if (chromeProc) { try { execSync(`taskkill /PID ${chromeProc.pid} /T /F`, { stdio: 'ignore' }); } catch {} }
+    stopChrome(chromeProc);
     appServer.close(); llmServer.close(); searchServer.close();
     try { rmSync(profileDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 }); } catch {}
   }

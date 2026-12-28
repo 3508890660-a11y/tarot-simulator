@@ -3,11 +3,20 @@ import { Suspense, lazy, useCallback, useMemo, useRef, useState } from 'react';
 import { Sparkles, Layers, BookOpen, History, Volume2, VolumeX, Star, Feather, KeyRound } from 'lucide-react';
 import type { LiveTableSnapshot, ReadingRecord, TopicId } from '@/types/tarot';
 import { ReadingTable } from './components/ReadingTable';
-import { CardLibrary } from './components/CardLibrary';
-import { HistoryView } from './components/HistoryView';
-import { CardDetailModal, type ModalCardInfo } from './components/CardDetailModal';
+import type { ModalCardInfo } from './components/CardDetailModal';
 import { useLocalStorage } from './hooks/useLocalStorage';
 const CreativeStudio = lazy(() => import('./components/CreativeStudio').then((m) => ({ default: m.CreativeStudio })));
+const CardLibrary = lazy(() => import('./components/CardLibrary').then((m) => ({ default: m.CardLibrary })));
+const HistoryView = lazy(() => import('./components/HistoryView').then((m) => ({ default: m.HistoryView })));
+const ChatSidebar = lazy(() => import('./components/ChatSidebar').then((m) => ({ default: m.ChatSidebar })));
+const LazyCardDetailModal = lazy(() => import('./components/CardDetailModal').then((m) => ({ default: m.CardDetailModal })));
+const LazyApiSettingsModal = lazy(() => import('./components/ApiSettingsModal').then((m) => ({ default: m.ApiSettingsModal })));
+
+function ApiSettingsModalHost() {
+  const { settingsOpen } = useApiSettings();
+  if (!settingsOpen) return null;
+  return <Suspense fallback={null}><LazyApiSettingsModal /></Suspense>;
+}
 import type { CreativeProject, CreativeStage, DrawArchiveItem, TableMode } from './types/creative';
 import { mergeCreativeProject } from './lib/creativeStorage';
 import { BOOKSHELF_KEY, bookDisplayTitle, createBookEntry, createInitialBookshelf, mergeBookshelf } from './lib/bookshelf';
@@ -17,10 +26,8 @@ import { CUSTOM_SPREADS_STORAGE_KEY, deleteCustomSpread, upsertCustomSpread } fr
 import { makeId } from './lib/random';
 import { ArtModeProvider } from './components/ArtMode';
 import { ApiSettingsProvider, useApiSettings } from './components/ApiSettingsContext';
-import { ApiSettingsModal } from './components/ApiSettingsModal';
 import { Bot } from 'lucide-react';
 import { ChatSidebarProvider, useChatSidebar } from './components/ChatSidebarContext';
-import { ChatSidebar } from './components/ChatSidebar';
 import { StorageStatusBadge, StorageAlertBanner } from './components/StorageStatusBadge';
 import { parseFullBackupText, serializeFullBackup } from './lib/backup';
 import { addVersionSnapshot, applySnapshotToProject, createVersionSnapshot, type BookVersionSnapshot, type SnapshotReason } from './lib/versions';
@@ -497,19 +504,23 @@ export function App() {
           </Suspense>
         )}
         {tab === 'library' && (
-          <CardLibrary
-            onOpenCard={(info) => setModalInfo(info)}
-          />
+          <Suspense fallback={<div className="gold-frame rounded-2xl bg-[#122422] py-20 text-center text-sm text-[#e8c77e]">正在加载塔罗牌库…</div>}>
+            <CardLibrary
+              onOpenCard={(info) => setModalInfo(info)}
+            />
+          </Suspense>
         )}
         {tab === 'history' && (
-          <HistoryView
-            records={records}
-            onLoad={loadIntoTable}
-            onDelete={deleteRecord}
-            onClearAll={clearRecords}
-            onUpdateFeedback={handleUpdateFeedback}
-            onOpenCard={(info) => setModalInfo(info)}
-          />
+          <Suspense fallback={<div className="gold-frame rounded-2xl bg-[#122422] py-20 text-center text-sm text-[#e8c77e]">正在加载占卜记录…</div>}>
+            <HistoryView
+              records={records}
+              onLoad={loadIntoTable}
+              onDelete={deleteRecord}
+              onClearAll={clearRecords}
+              onUpdateFeedback={handleUpdateFeedback}
+              onOpenCard={(info) => setModalInfo(info)}
+            />
+          </Suspense>
         )}
 
         <footer className="mt-10 flex flex-col items-center justify-center gap-2 border-t border-[#d1aa5e]/15 pt-6 text-center text-xs leading-relaxed text-[#9c927c]">
@@ -522,9 +533,9 @@ export function App() {
         </footer>
       </main>
 
-      <CardDetailModal info={modalInfo} topic={topic} onClose={closeModal} />
-      <ChatSidebar project={project} onUpdateProject={updateProject} onWorkspaceCommand={handleAgentWorkspaceCommand} bookShelf={bookShelf} records={records} getLiveTable={getLiveTable} onAutoSnapshot={handleAiAutoSnapshot} />
-      <ApiSettingsModal />
+      {modalInfo && <Suspense fallback={null}><LazyCardDetailModal info={modalInfo} topic={topic} onClose={closeModal} /></Suspense>}
+      <Suspense fallback={null}><ChatSidebar project={project} onUpdateProject={updateProject} onWorkspaceCommand={handleAgentWorkspaceCommand} bookShelf={bookShelf} records={records} getLiveTable={getLiveTable} onAutoSnapshot={handleAiAutoSnapshot} /></Suspense>
+      <ApiSettingsModalHost />
       {appNotice && (
         <div role="status" className="fixed bottom-5 right-5 z-[80] max-w-sm rounded-xl border border-[#8fd3c8]/45 bg-[#102824] px-4 py-3 text-xs text-[#bfece2] shadow-xl">
           {appNotice}

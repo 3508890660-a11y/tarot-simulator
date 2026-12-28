@@ -4,7 +4,7 @@
  * - 独立临时 Chrome profile 无头运行（CDP 直连，端口 9333），跑完自动清理进程与临时目录
  */
 import { createServer } from 'node:http';
-import { spawn, execSync } from 'node:child_process';
+import { launchChrome, stopChrome } from './e2e-chrome.mjs';
 import { readFileSync, existsSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -230,15 +230,7 @@ async function main() {
   await new Promise((r) => appServer.listen(APP_PORT, '127.0.0.1', r));
   await new Promise((r) => llmServer.listen(LLM_PORT, '127.0.0.1', r));
 
-  const chromePath = existsSync('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe')
-    ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-    : 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-
-  chromeProc = spawn(chromePath, [
-    '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
-    `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${profileDir}`,
-    '--no-first-run', '--no-default-browser-check', '--window-size=1440,1000', 'about:blank',
-  ], { stdio: 'ignore' });
+  chromeProc = launchChrome(profileDir, CDP_PORT);
 
   try {
     await waitFor(async () => {
@@ -445,7 +437,7 @@ async function main() {
       await waitFor(`!!document.querySelector('[aria-label="打开 AI 对话侧边栏顶部按钮"]')`, '刷新完成');
       await evalJs(PAGE_HELPERS);
 
-      await evalJs(`document.querySelector('[aria-label="打开 AI 对话侧边栏顶部按钮"]').click(); true;`);
+      await evalJs(`(async () => { document.querySelector('[aria-label="打开 AI 对话侧边栏顶部按钮"]').click(); const t0 = Date.now(); while (!document.querySelector('textarea[aria-label="AI 对话输入框"]') && Date.now() - t0 < 10000) await new Promise(r => setTimeout(r, 60)); return !!document.querySelector('textarea[aria-label="AI 对话输入框"]'); })()`);
       await sleep(500);
       await evalJs(`window.__setVal(document.querySelector('input[aria-label="新版本备注名称"]') || [...document.querySelectorAll('textarea')].find(t => t.placeholder.includes('发送')), '【E2E触发AI改铁律】'); true;`);
       await sleep(200);
@@ -547,7 +539,7 @@ async function main() {
       assert(h1 === 60, `历史记录全部展开为 60 条，实际 ${h1}`);
 
       // AI 对话分页
-      await evalJs(`document.querySelector('[aria-label="打开 AI 对话侧边栏顶部按钮"]').click(); true;`);
+      await evalJs(`(async () => { document.querySelector('[aria-label="打开 AI 对话侧边栏顶部按钮"]').click(); const t0 = Date.now(); while (!document.querySelector('textarea[aria-label="AI 对话输入框"]') && Date.now() - t0 < 10000) await new Promise(r => setTimeout(r, 60)); return !!document.querySelector('textarea[aria-label="AI 对话输入框"]'); })()`);
       await sleep(600);
       const chatState = await evalJs(`(() => {
         const btn = window.__btn('加载更早的');
@@ -566,7 +558,7 @@ async function main() {
   } finally {
     try { if (ws) ws.close(); } catch { /* ignore */ }
     if (chromeProc) {
-      try { execSync(`taskkill /PID ${chromeProc.pid} /T /F`, { stdio: 'ignore' }); } catch { /* ignore */ }
+      stopChrome(chromeProc);
     }
     appServer.close();
     llmServer.close();

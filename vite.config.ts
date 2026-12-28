@@ -40,6 +40,26 @@ export default defineConfig(({ command }) => ({
   server: {
     port: 3000,
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const norm = id.replace(/\\/g, '/');
+          if (norm.includes('node_modules')) {
+            // 仅 PNG 导出时动态 import('react-dom/server') 使用的服务端渲染器不并入入口静态 chunk，保持按需加载
+            if (norm.includes('/react-dom/server') || norm.includes('/react-dom/cjs/react-dom-server')) return undefined;
+            if (norm.includes('/react-dom/') || norm.includes('/react/') || norm.includes('/scheduler/')) return 'vendor-react';
+            if (norm.includes('lucide-react')) return 'vendor-icons';
+            return undefined;
+          }
+          if (norm.includes('/src/data/majorArcana') || norm.includes('/src/data/minorArcana') || norm.includes('/src/data/archetypes') || norm.includes('/src/data/cards') || norm.includes('/src/data/spreads')) {
+            return 'data-tarot';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

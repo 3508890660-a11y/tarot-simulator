@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: '要发布（或重打）的标签名，如 v0.20.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: 打包发布 zip 并上传 GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout 代码
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag_name || github.ref }}
+
+      - name: 安装 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 校验标签版本与 package.json version 一致
+        env:
+          TAG_TO_CHECK: ${{ github.event.inputs.tag_name || github.ref_name }}
+        run: node scripts/check-tag-version.mjs "$TAG_TO_CHECK"
+
+      - name: 运行单元测试（防带病发版）
+        run: npm test
+
+      - name: 构建并打包发布 zip（自动命名 astral-tarot-v{version}.zip）
+        run: npm run pack:release
+
+      - name: 创建 GitHub Release 并上传 zip 包
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.inputs.tag_name || github.ref_name }}
+        run: |
+          set -e
+          ls -lh release/astral-tarot-*.zip
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release/astral-tarot-*.zip --clobber
+          else
+            gh release create "$RELEASE_TAG" release/astral-tarot-*.zip \
+              --title "星谕塔罗 $RELEASE_TAG" \
+              --notes "星谕塔罗发布包 ${RELEASE_TAG}。解压后 Windows 双击 start.bat（macOS/Linux 运行 bash start.sh 或 node start-server.mjs）即可运行（详见包内 README）。完整变更见下方自动更新日志与仓库 CHANGELOG.md。" \
+              --generate-notes
+          fi

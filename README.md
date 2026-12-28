@@ -23,8 +23,8 @@ npm run dev           # 开发预览（支持 --host / --port 参数透传）
 npm run build         # 生产构建输出至 dist/（自动同步牌面插画清单）
 npm run preview       # 本地预览生产构建
 npm run pack:release  # 打包含启动脚本、README 与 CHANGELOG 的发布 zip 到 release/
-npm test              # 24 项纯函数单元测试（零新增依赖，复用 esbuild + Node 内置 node:test）
-npm run test:e2e      # 串跑六组无头 Chrome + 本地 Mock/搜索桩端到端测试共 23 组场景（需先 npm run build；零真实 API 与搜索额度消耗）
+npm test              # 25 项纯函数单元测试（零新增依赖，复用 esbuild + Node 内置 node:test）
+npm run test:e2e      # 串跑六组跨平台无头 Chrome E2E 共 23 组场景（需先 npm run build；需 Node ≥ 22 与 Chrome/Chromium/Edge，可用 CHROME_PATH 指定浏览器；零真实 API 与搜索额度消耗）
 ```
 
 ### 使用发布包（无需 Node 环境也可运行）
@@ -156,7 +156,8 @@ src/
     DirectAiPanel.tsx        各阶段直连 AI 生成/停止/继续写/采纳面板
     ApiSettingsModal.tsx     API 设置弹窗（预设、模型拉取、流式与自动续写开关）
     CustomSpreadEditorModal.tsx 自定义牌阵可视化编辑器（拖拽牌位、模板复制、增删排序与含义速填）
-    HistoryView.tsx            占卜记录与事后复盘栏、复盘筛选和复盘集导出
+    HistoryView.tsx            占卜记录与事后复盘栏、复盘筛选和复盘集导出（懒加载页签）
+    BoardZoomBar.tsx / ChatThreadsBar.tsx / StudioHeader.tsx  从三大主组件拆出的高内聚子组件
     ReadingTable.tsx / CreativeStudio 等  牌桌与抽牌流程组件
 public/cards/         78 张牌面插画与专属牌背（jpg）
 tests/
@@ -169,12 +170,41 @@ scripts/
   e2e-threads-offset.mjs   多聊天线程上下文隔离与 offset 两轮续读端到端验证
   e2e-zoom-websearch.mjs   牌布缩放适应屏幕与 AI 自主联网（本地搜索桩）端到端验证
   e2e-custom-review.mjs    自定义牌阵拖拽编辑/抽牌/AI 解析与事后复盘导出端到端验证（拦截非本机请求）
+  e2e-chrome.mjs      跨平台 Chrome/Chromium/Edge 探测、进程组启动与 Windows/POSIX 清理辅助
+  check-tag-version.mjs Release 工作流标签版本与 package.json 一致性守卫脚本
   pack-release.mjs    纯 Node 打包发布 zip（自动包含 README.md、CHANGELOG.md、web-search-core.mjs）
   web-search-core.mjs 服务端搜索聚合代理（供 Vite dev 中间件与发布包 start-server.mjs 共用）
   sync-art-manifest.mjs 同步可用牌面插画清单
   release/            发布包内附带的启动脚本与 README 模板
+.github/workflows/   ci.yml（push/PR 自动类型检查+单测+构建+E2E）与 release.yml（v* 标签自动发 Release）
 CHANGELOG.md          版本更新日志
 ```
+
+## 五·五、GitHub Actions CI 与自动发版（v0.20.0）
+
+### 1. 持续集成 CI（`.github/workflows/ci.yml`）
+- 触发时机：**每次 push（任意分支）**、pull request、或在 GitHub Actions 页手动 `workflow_dispatch`。同一分支新 push 自动取消上一次未跑完的 CI。
+- **硬门禁（失败判红）**：`npm ci` → `npx tsc --noEmit`（类型检查）→ `npm test`（25 项单测）→ `npm run build`（生产构建）→ `npm run test:e2e`（ubuntu-latest 上用预装 Chrome 跑 6 套共 23 组无头 E2E，全程 Mock SSE 与本地搜索桩，**不消耗任何真实 API / 搜索额度**，无需配置任何 secrets）。
+- **非阻塞报告**：`npm run lint` 目前为 `continue-on-error: true`（因历史代码存有 58 个存量 ESLint 基线告警待逐步清理），会在运行记录里给出 warning 而不阻塞 push；清理完成后可改回硬门禁。
+
+### 2. 推标签自动发 Release（`.github/workflows/release.yml`）
+1. 先把 `package.json` 的 `version` 改为目标版本（例如 `0.20.0`），提交代码并推送到 GitHub：
+   ```bash
+   git add package.json && git commit -m "chore: bump version to 0.20.0" && git push origin main
+   ```
+2. 打与 `version` 一致的 `v` 前缀标签并推送（标签不带 `v` 也会识别版本，但推荐统一 `vX.Y.Z`）：
+   ```bash
+   git tag v0.20.0
+   git push origin v0.20.0
+   ```
+3. Action 会自动校验「标签版本 == package.json version」（不一致直接失败拒绝发版）→ 跑单测 → `npm run pack:release` → 创建 GitHub Release 并上传 `astral-tarot-v0.20.0.zip`（Release 已存在同名资产时覆盖更新，并附自动更新日志）。也可在 Actions 页手动 `workflow_dispatch` 输入 `tag_name` 补传/重传某个已存在标签的 Release 资产（无需打新标签）。
+
+### 3. 首屏性能与拆包（v0.20.0）
+- 入口主包 `index` 由 969.70 kB 降至 **261.61 kB（gzip 86.53 kB，缩减约 74%）**，构建无任何 >500 kB 大包警告。PNG 导出所需的 `react-dom/server`（203.85 kB）拆成仅在导出时下载的独立异步 chunk。
+- 牌库页、占卜记录页、创作工作台、AI 对话侧边栏、创作手记面板与 AI 解牌面板，以及 API 设置、牌详情、联网搜索设置、历史版本、自定义牌阵编辑器、放大阅读等弹窗均按需懒加载；React / ReactDOM、Lucide 图标与塔罗数据独立 vendor/数据分包缓存。
+- 大文件职责拆分：拆出 `BoardZoomBar.tsx`（牌布缩放工具条）、`ChatThreadsBar.tsx`（多线程切换/重命名/删除工具条）与 `StudioHeader.tsx`（工作台顶栏与子页签导航，`StudioTab` 类型由 CreativeStudio 原样 re-export）。
+
+---
 
 ## 六、技术栈与数据说明
 

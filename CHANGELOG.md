@@ -4,6 +4,45 @@
 
 ---
 
+## v0.20.0（2026-12-28）—— GitHub Actions CI 与自动 Release + 首屏拆包与大文件拆分
+
+### 1. GitHub Actions CI 自动检查（项16）
+- 新增 `.github/workflows/ci.yml`：在**每次 push（任意分支）、pull request 及手动 workflow_dispatch** 时于 `ubuntu-latest`（Node 22.x，带 npm lockfile 缓存）自动执行。
+- **硬门禁步骤（失败即拦截合并/提示红叉）**：`npm ci` → `npx tsc --noEmit` → `npm test`（25 项单元测试）→ `npm run build`（生产构建）→ `npm run test:e2e`（无头 Chrome 6 套共 23 组 E2E，全部 Mock SSE / 本地搜索桩，零真实 API 与搜索额度消耗）。
+- **非阻塞报告步骤**：`npm run lint` 设置 `continue-on-error: true`。原因：仓库目前存在 58 个历史存量 ESLint 告警基线（主要为早期文件的 react-hooks 严格规则与 prefer-const），暂不作为 push 卡点，工作流里会生成非阻塞 warning 报告；后续清理基线后可改回硬门禁。
+- **E2E 跨平台改造**：新增 `scripts/e2e-chrome.mjs`（`launchChrome` / `stopChrome` / `resolveChromePath`）替换 6 个 E2E 脚本里写死的 Windows Chrome 路径与 `taskkill`：
+  - 浏览器探测顺序：`CHROME_PATH` / `CHROME_BIN` 环境变量 → Windows Chrome / Edge 常见路径 → Linux `/usr/bin/google-chrome` / chromium 等 → macOS Chrome → `command -v` PATH 查找。
+  - 进程清理：Windows 用 `taskkill /PID /T /F` 杀整棵进程树；Linux/macOS 以独立进程组启动并 `SIGKILL` 整组，保证无残留子进程。
+  - 侧边栏点击测试改为自等待懒加载挂载完成（最多等 10s），适配 React.lazy 异步分包。
+- 要求 Node ≥ 22（E2E 使用 Node 内置全局 `WebSocket` / `fetch`，无需安装 ws/playwright）。CI 运行环境已配置 `CHROME_PATH: /usr/bin/google-chrome` 指向 GitHub runner 预装的 Chrome。
+
+### 2. 推标签自动发 Release（项17）
+- 新增 `.github/workflows/release.yml`：监听 **`v*` 格式标签 push**（同时支持 `workflow_dispatch` 手动指定 `tag_name` 重发/补传）。
+- 流程：按标签 checkout → `npm ci` → **标签版本守卫 `scripts/check-tag-version.mjs`** → 跑单测 → `npm run pack:release` 打包 zip → 使用 GitHub runner 自带 `gh` CLI（认证用自动注入的 `secrets.GITHUB_TOKEN`，workflow 显式声明 `permissions: contents: write`）创建 GitHub Release 并上传 `release/astral-tarot-v*.zip`（若 Release 已存在则 `--clobber` 覆盖上传资产，自动生成 release notes，标题为「星谕塔罗 vX.Y.Z」，附包内启动脚本说明）。
+- **标签版本守卫**：标签（如 `v0.20.0`）必须与 `package.json` 的 `version`（如 `0.20.0`）严格一致，不一致直接退出码 1 拒绝发版，防止打出新标签却上传旧版本号命名的压缩包。支持传 `vX.Y.Z` 或 `refs/tags/vX.Y.Z`。
+- 本地验证：标签脚本一致/不一致退出码均经单测实测；两份工作流 YAML 已通过 PyYAML 解析校验。**按约定本轮只本地提交代码与工作流文件，未推送到 GitHub**（工作流要在推送 `.github/workflows/` 到远端后才会在 GitHub 生效）。
+
+### 3. 首屏拆包与大文件拆分（项18）
+- **首屏主包体积暴降（含消除 500 kB chunk 警告）**：
+  - 改造前单个 `index` 主包 **969.70 kB**（gzip 330.91 kB）且构建报警告。改造后入口 `index` 降至 **261.61 kB**（**gzip 86.53 kB**，体积减少约 74%），**所有 chunk 均低于 500 kB，构建不再出现大包警告**。
+  - **揪出隐藏的巨型负担 `react-dom/server`**：PNG 摆位图导出动态 `import('react-dom/server')` 本可懒加载，但粗放的 `manualChunks` 把 `react-dom/server` 一并塞进了入口静态依赖的 `vendor-react`，导致约 550 KB（未压缩源码渲染量）的服务端渲染器在每次首屏都被下载。修正规则让 `react-dom/server` 独立成仅点「下载牌阵摆位图（PNG）」时才请求的异步 chunk（203.85 kB），`vendor-react` 从 427.65 kB 回落到 **221.84 kB（gzip 69.03 kB）**。
+  - 其余稳定 vendor/数据分包：`vendor-icons`（20.40 kB）与 `data-tarot`（78 张牌数据与牌阵定义，113.34 kB，独立缓存不随业务代码失效）。
+- **非首屏模块按需懒加载（React.lazy + Suspense）**：
+  - 一级页签：`CreativeStudio`（原本已懒加载）、`CardLibrary`（塔罗牌库页签）、`HistoryView`（占卜记录页签）改为点进对应页签时才加载各自 chunk（4.10 kB / 17.16 kB）。
+  - 懒加载 `ChatSidebar`（108.13 kB，含 AI 工具执行与按需读取模块等随之拆出的独立 chunk）：侧栏打开状态由 `ChatSidebarProvider` 统一管理，首屏立刻点顶栏「AI 对话」也只先置位 context，chunk 到齐后自动展开不丢状态。
+  - 牌桌右栏 `CreationJournalPanel`（38.09 kB，连带 `DirectAiPanel` / `MajorScenes` 等创作面板代码一起拆出）、`SpreadAiReadingPanel`（42.24 kB）改为按模式懒加载，创作面板不再压进日常占卜首屏。
+  - 按需挂载并懒加载的弹窗：`ApiSettingsModal`（只在 `settingsOpen=true` 时挂载，14.41 kB，顺带每次打开读取最新配置草稿）、`CardDetailModal`（5.78 kB）、`WebSearchSettingsModal`（13.47 kB）、`VersionHistoryModal`（12.48 kB）、`CustomSpreadEditorModal`（17.75 kB）、`TextExpandModal`（4.39 kB）。关闭状态完全不下载对应代码。
+- **高内聚子组件拆分（不改任何 aria-label 与交互语义）**：
+  - 新建 `BoardZoomBar.tsx`：牌布缩放视图工具条（±/滑块/百分比/适应屏幕/100%）从 `ReadingTable` 拆出。
+  - 新建 `ChatThreadsBar.tsx`：多聊天线程切换/新建/内联重命名/二次确认删除工具条从 `ChatSidebar` 拆成自管子状态组件，移除父组件里 4 个相关 state 与冗余 handler；生成中防串台逻辑完整保留。
+  - 新建 `StudioHeader.tsx`：创作工作台顶栏（历史版本入口、导入/备份 JSON、导出外部账本）与 8 个子页签导航从 `CreativeStudio` 拆出（`StudioTab` 类型迁移至此并由 `CreativeStudio` 原样 re-export，外部引用零改动），自带文件 input ref。
+- **测试验证**：
+  - `npm test` 单测 **25 项全过**（新增 Release 标签版本守卫脚本真实子进程退出码测试）。
+  - 两份 GitHub Actions 工作流通过 YAML 解析校验。
+  - 分包 + 跨平台改造后的 `npm run test:e2e` **6 套共 23 组端到端场景全部通过**，无未捕获页面异常；额外无头 Chrome 冒烟测试确认懒加载的 `ApiSettingsModal`、`WebSearchSettingsModal`、`VersionHistoryModal`、`CardLibrary` 与牌详情弹窗均按需挂载正常、零页面异常。ESLint 未新增告警（主包 ESLint 错误基线未上升）。
+
+---
+
 ## v0.19.0（2026-12-28）—— 自定义牌阵编辑器 + 事后复盘（应验笔记）
 
 ### 1. 自定义牌阵编辑器「我的牌阵」（项14）

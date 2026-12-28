@@ -5,7 +5,7 @@
  * - 验证事后反馈栏自动保存、刷新不丢、upsertRecord 再保存不覆盖反馈、按牌阵/牌筛选与复盘集 .md 实际下载文件内容。
  */
 import { createServer } from 'node:http';
-import { spawn, execSync } from 'node:child_process';
+import { launchChrome, stopChrome } from './e2e-chrome.mjs';
 import { readFileSync, existsSync, rmSync, readdirSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -118,11 +118,7 @@ async function main() {
   mkdirSync(downloadDir, { recursive: true });
   await new Promise((r) => appServer.listen(APP_PORT, '127.0.0.1', r));
   await new Promise((r) => llmServer.listen(LLM_PORT, '127.0.0.1', r));
-  chromeProc = spawn('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', [
-    '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
-    `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${profileDir}`,
-    '--no-first-run', '--no-default-browser-check', '--window-size=1440,1000', 'about:blank',
-  ], { stdio: 'ignore' });
+  chromeProc = launchChrome(profileDir, CDP_PORT);
 
   try {
     await waitFor(async () => { try { return (await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`)).ok; } catch { return false; } }, 'Chrome CDP 启动');
@@ -258,9 +254,10 @@ async function main() {
       const recs = await readRecordsIdb();
       assert(recs.some((r) => r.spreadId === savedCustomId), '占卜记录已双写落盘到 IndexedDB');
 
-      await evalJs(`window.__btnExact('AI 解析牌阵')?.scrollIntoView({ block: 'center' }); true;`);
+      await waitFor(`!!document.querySelector('button[data-action="ai-spread-run"]')`, '懒加载 AI 解析按钮就绪');
+      await evalJs(`document.querySelector('button[data-action="ai-spread-run"]').scrollIntoView({ block: 'center' }); true;`);
       await sleep(150);
-      await evalJs(`window.__btnExact('AI 解析牌阵')?.click(); true;`);
+      await evalJs(`document.querySelector('button[data-action="ai-spread-run"]').click(); true;`);
       await waitFor(`document.body.innerText.includes('自定义牌阵 AI 模拟解析')`, 'Mock AI 解析完成');
       await waitFor(`window.__readRecords().some(r => r.spreadId === ${JSON.stringify(savedCustomId)} && (r.aiReading || '').includes('自定义牌阵 AI 模拟解析'))`, 'AI 解析自动写入对应占卜记录');
       const promptBody = llmRequests[llmRequests.length - 1] || '';
@@ -391,7 +388,7 @@ async function main() {
     console.log(`\n自定义牌阵与事后复盘全部 ${passed} 组端到端测试通过，Mock 模型零真实额度！`);
   } finally {
     try { if (ws) ws.close(); } catch {}
-    if (chromeProc) { try { execSync(`taskkill /PID ${chromeProc.pid} /T /F`, { stdio: 'ignore' }); } catch {} }
+    stopChrome(chromeProc);
     appServer.close(); llmServer.close();
     try { rmSync(profileDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 }); } catch {}
     try { rmSync(downloadDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 }); } catch {}

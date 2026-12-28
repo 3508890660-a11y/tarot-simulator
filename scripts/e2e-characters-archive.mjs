@@ -3,7 +3,7 @@
  * 本地 Mock SSE 模型（端口 4198）零真实 API 额度；独立临时 Chrome profile（CDP 9336），跑完自动清理。
  */
 import { createServer } from 'node:http';
-import { spawn, execSync } from 'node:child_process';
+import { launchChrome, stopChrome } from './e2e-chrome.mjs';
 import { readFileSync, existsSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -136,11 +136,7 @@ async function main() {
   rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   await new Promise((r) => appServer.listen(APP_PORT, '127.0.0.1', r));
   await new Promise((r) => llmServer.listen(LLM_PORT, '127.0.0.1', r));
-  chromeProc = spawn('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', [
-    '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
-    `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${profileDir}`,
-    '--no-first-run', '--no-default-browser-check', '--window-size=1440,1000', 'about:blank',
-  ], { stdio: 'ignore' });
+  chromeProc = launchChrome(profileDir, CDP_PORT);
 
   try {
     await waitFor(async () => { try { return (await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`)).ok; } catch { return false; } }, 'Chrome CDP 启动');
@@ -233,7 +229,7 @@ async function main() {
       await waitFor(`!!document.querySelector('[aria-label="打开 AI 对话侧边栏顶部按钮"]')`, '配置 Mock API 后重载');
       await evalJs(HELPERS);
       await sleep(1000);
-      await evalJs(`document.querySelector('[aria-label="打开 AI 对话侧边栏顶部按钮"]').click(); true;`);
+      await evalJs(`(async () => { document.querySelector('[aria-label="打开 AI 对话侧边栏顶部按钮"]').click(); const t0 = Date.now(); while (!document.querySelector('textarea[aria-label="AI 对话输入框"]') && Date.now() - t0 < 10000) await new Promise(r => setTimeout(r, 60)); return !!document.querySelector('textarea[aria-label="AI 对话输入框"]'); })()`);
       await sleep(500);
       await evalJs(`window.__setVal(document.querySelector('select[aria-label="AI 工具权限模式"]'), 'auto'); true;`);
       await sleep(200);
@@ -311,7 +307,7 @@ async function main() {
     console.log(`\n角色与抽牌档案全部 ${passed} 组端到端测试通过，且无未捕获页面异常！`);
   } finally {
     try { if (ws) ws.close(); } catch {}
-    if (chromeProc) { try { execSync(`taskkill /PID ${chromeProc.pid} /T /F`, { stdio: 'ignore' }); } catch {} }
+    stopChrome(chromeProc);
     appServer.close(); llmServer.close();
     try { rmSync(profileDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 }); } catch {}
   }

@@ -618,3 +618,21 @@ test('全量备份兼容自定义牌阵，旧备份文件恢复不清空现有�
   const oldBackup = parseFullBackupText(JSON.stringify({ format: 'astral-full-backup-v1', shelf, records: [], versions: {} }));
   assert.equal(oldBackup.customSpreads, null, '旧版备份未含自定义牌阵时返回 null，App 不覆盖现有自定义牌阵');
 });
+
+import { execFileSync } from 'node:child_process';
+import { readFileSync as readFsSync } from 'node:fs';
+
+test('Release 标签版本守卫脚本：匹配退出码 0、不一致或非 vX.Y.Z 退出码 1（项17）', () => {
+  const pkgVersion = JSON.parse(readFsSync('package.json', 'utf-8')).version as string;
+  execFileSync(process.execPath, ['scripts/check-tag-version.mjs', `v${pkgVersion}`], { stdio: 'pipe' });
+  execFileSync(process.execPath, ['scripts/check-tag-version.mjs', `refs/tags/v${pkgVersion}`], { stdio: 'pipe' });
+  for (const badTag of ['v9.9.9-not-match', 'release-1']) {
+    let code = 0;
+    try {
+      execFileSync(process.execPath, ['scripts/check-tag-version.mjs', badTag], { stdio: 'pipe' });
+    } catch (e) {
+      code = (e as { status?: number }).status || -1;
+    }
+    assert.equal(code, 1, `标签 ${badTag} 应退出码 1，实际 ${code}`);
+  }
+});
