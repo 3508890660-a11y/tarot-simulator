@@ -1,5 +1,5 @@
 import type { CreativeStage } from '@/types/creative';
-import { buildContinuationInstruction, clampAutoContinueRounds, mergeContinuationText } from '@/lib/continuation';
+import { buildContinuationInstruction, buildAutoContinueHistory, clampAutoContinueRounds, mergeContinuationText } from '@/lib/continuation';
 
 export type ApiFormat = 'openai' | 'anthropic';
 
@@ -671,9 +671,9 @@ export async function callChatWithAutoContinue(
       opts.onToken?.(prevText); // 预览立即回到上一轮末尾，接着叠加本轮实时增量
       const nextChunk = await callChatCompletion({
         ...opts,
-        // 保留首轮完整原任务（铁律/版式/字数），已写全文放入上一条 assistant，user 只发精简续写指令（避免旧版只带 300 字任务+重复 600 字尾部）
+        // 保留前序有效上下文（如追问的牌面上下文）+ 完整本轮任务 user + 已写全文 assistant，严格角色交替
         prompt: buildContinuationInstruction(),
-        history: [{ role: 'user', content: originalPrompt }, { role: 'assistant', content: prevText }],
+        history: buildAutoContinueHistory(opts.history, originalPrompt, prevText),
         onToken: (acc) => opts.onToken?.(mergeContinuationText(prevText, acc)),
         onFinishReason: (r) => { finishReason = r; },
       });

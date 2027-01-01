@@ -923,3 +923,109 @@ test('GitHub 在线更新器：真实检查/下载/解压/热替换/同步目录
     fsMod.rmSync(tmpBase, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });
+
+
+import { clipWithOmissionNote } from '../src/lib/promptClip';
+import { buildPremisePrompt } from '../src/lib/creativePrompts';
+import { buildSpreadAiPrompt, buildSpreadFollowUpTurn, appendFollowUpMarkdown } from '../src/lib/aiSpreadReading';
+import { buildAutoContinueHistory } from '../src/lib/continuation';
+import { AGENT_TOOLS_PROMPT } from '../src/lib/agentTools';
+import { READ_TOOLS_PROMPT } from '../src/lib/agentReadTools';
+
+test('P0 截断省略告知：不超限原样返回，超限给全文/已展示/剩余字数与读取方式', () => {
+  const short = '短文本\n第二行';
+  assert.equal(clipWithOmissionNote(short, 100, '测试段', 'premiseSummary'), short);
+
+  const lines = Array.from({ length: 80 }, (_, i) => `第 ${i + 1} 行内容内容内容内容`).join('\n');
+  const clippedTool = clipWithOmissionNote(lines, 300, '测试长段', 'premiseSummary', true);
+  assert.ok(clippedTool.includes('省略提示') && clippedTool.includes(`全文共 ${lines.length} 字`), '包含省略提示与全文字数');
+  assert.ok(clippedTool.includes('后还有约') && clippedTool.includes('read_project_sections'), '工具内提示可按 section 继续读取');
+  assert.ok(!clippedTool.includes('第 80 行'), '确实只保留前半部分');
+
+  const clippedExternal = clipWithOmissionNote(lines, 300, '测试长段', 'premiseSummary', false);
+  assert.ok(clippedExternal.includes('省略提示') && clippedExternal.includes('请用户粘贴全文'), '外部复制模板不虚构 read_project_sections 工具');
+  assert.ok(!clippedExternal.includes('read_project_sections'));
+});
+
+test('P0 铁律/七维/术语不硬切：模板 B 完整保留超 900 字铁律与超 500 字术语表', () => {
+  const ironRules = Array.from({ length: 45 }, (_, i) => `铁律${i + 1}：${'绝不可违背的特殊约束条款'.repeat(2)}`).join('\n');
+  const glossary = Array.from({ length: 45 }, (_, i) => `专有名词${i + 1}＝${'详细释义'.repeat(3)}`).join('；');
+  assert.ok(ironRules.length > 900, `ironRules 长度 ${ironRules.length}`);
+  assert.ok(glossary.length > 500, `glossary 长度 ${glossary.length}`);
+  const p = baseProject({ ironRules, worldGlossary: glossary, worldOverview: '青春校园现实主义底色' });
+  const pb = buildPromptB(p);
+  const ruleLines = ironRules.split('\n');
+  assert.ok(pb.includes(`1. ${ruleLines[0]}`) && pb.includes(`${ruleLines.length}. ${ruleLines[ruleLines.length - 1]}`) && !pb.includes('省略提示'), '模板 B 铁律全部 45 条逐行保留（自动加序号）');
+  assert.ok(pb.includes(glossary), '模板 B 世界观术语表全文保留');
+
+  const longPremise = ' premise'.repeat(600);
+  const pb2 = buildPromptB(baseProject({ premiseSummary: longPremise }));
+  assert.ok(pb2.includes('省略提示'), '模板 B 骨架超 3000 字带省略提示');
+});
+
+test('P1 开题特别要求近因位与优先级：全文只出现一次且在默认模板之后', () => {
+  const sp = getSpread('premise_mandala') || getAllSpreads()[0];
+  const extra = '本轮只对比两个校园悬疑钩子，严禁写分卷骨架';
+  const prompt = buildPremisePrompt(baseProject({ premiseExtraPrompt: extra }), sp, []);
+  assert.ok(prompt.includes('优先级约定'));
+  assert.ok(prompt.indexOf('作者本轮特别要求（最高优先级') > prompt.indexOf('## 1.'), '特别要求放在默认小节模板之后');
+  const occurrences = prompt.split(extra).length - 1;
+  assert.equal(occurrences, 1, 'premiseExtraPrompt 只出现一次不重复');
+});
+
+test('P2 小牌阵分支：2 张牌用精简结构且不输出四元素统计，3 张牌保留完整格局结构', () => {
+  const three = getSpread('three');
+  const twoSpread = { ...three, positions: three.positions.slice(0, 2) };
+  const cards2 = twoSpread.positions.map((pos, i) => ({ positionId: pos.id, cardId: i * 3, reversed: i === 1, revealed: true, drawOrder: i }));
+  const p2 = buildSpreadAiPrompt({ spread: twoSpread, cards: cards2, topic: 'general', question: '今天要注意什么', style: 'full', length: 'standard' });
+  assert.ok(p2.includes('牌位对照与核心矛盾'), '2 张牌输出牌位对照小节');
+  assert.ok(!p2.includes('牌阵格局与能量走向'), '2 张牌不要求大牌阵格局小节');
+  assert.ok(!p2.includes('四元素与灵元素分布'), '2 张牌统计块不硬凑四元素分布');
+
+  const cards3 = three.positions.map((pos, i) => ({ positionId: pos.id, cardId: i * 3, reversed: false, revealed: true, drawOrder: i }));
+  const p3 = buildSpreadAiPrompt({ spread: three, cards: cards3, topic: 'general', question: '过去现在未来', style: 'full', length: 'standard' });
+  assert.ok(p3.includes('牌阵格局与能量走向'), '3 张牌保留完整格局结构');
+});
+
+test('P1 追问 history 对话流：只带初解+最近3对且角色严格交替，省略更早轮次有告知', () => {
+  let reading = '初解核心结论：R0_UNIQUE_INITIAL';
+  for (let i = 1; i <= 5; i++) {
+    reading = appendFollowUpMarkdown(reading, `第${i}次问题 Q_MARK_${i}`, `第${i}次回答 A_MARK_${i} ` + '补充解释文字。'.repeat(180));
+  }
+  const turn = buildSpreadFollowUpTurn({ basePrompt: '【牌面资料】固定牌面\n【本轮解读要求】格式', currentReading: reading, followQuestion: '第6次本次追问 NOW_Q6' });
+  assert.equal(turn.history.length, 8, '1 对初解 + 3 对最近追问 = 8 条 history');
+  assert.equal(turn.history[0].role, 'user');
+  assert.equal(turn.history[1].role, 'assistant');
+  for (let i = 0; i < turn.history.length; i++) {
+    assert.equal(turn.history[i].role, i % 2 === 0 ? 'user' : 'assistant', `第 ${i} 条角色严格交替`);
+  }
+  const allCtx = turn.prompt + '\n' + turn.history.map((m) => m.content).join('\n');
+  assert.ok(turn.prompt.includes('NOW_Q6') && turn.prompt.includes('另有 2 轮'), '本次追问在最后 prompt 且告知省略 2 轮');
+  assert.ok(allCtx.includes('Q_MARK_5') && allCtx.includes('A_MARK_5'), '保留最近第 5 轮');
+  assert.ok(!allCtx.includes('Q_MARK_1') && !allCtx.includes('A_MARK_2'), '更老追问不重复塞进上下文');
+
+  const autoHist = buildAutoContinueHistory(
+    [{ role: 'assistant', content: '孤立助手' }, { role: 'user', content: 'U1' }, { role: 'user', content: 'U2' }, { role: 'assistant', content: 'A2' }],
+    '原始长提示', '已生成的正文前半',
+  );
+  for (let i = 0; i < autoHist.length; i++) {
+    assert.equal(autoHist[i].role, i % 2 === 0 ? 'user' : 'assistant', '自动续写 history 严格交替');
+  }
+  assert.equal(autoHist[autoHist.length - 1].content, '已生成的正文前半', '末条为已生成正文供无缝续写');
+});
+
+test('P1 工具说明瘦身与 P2 navigate 精确/模糊匹配：篇幅压缩且字段与枚举完整', () => {
+  assert.ok(AGENT_TOOLS_PROMPT.length < 4600, `AGENT_TOOLS_PROMPT 长度 ${AGENT_TOOLS_PROMPT.length} 应小于 4600`);
+  assert.ok(READ_TOOLS_PROMPT.length < 2200, `READ_TOOLS_PROMPT 长度 ${READ_TOOLS_PROMPT.length} 应小于 2200`);
+  for (const kw of ['update_fields', 'upsert_character', 'read_project_sections', 'draftEdited', 'offset']) {
+    assert.ok((AGENT_TOOLS_PROMPT + READ_TOOLS_PROMPT).includes(kw), `工具说明保留关键标识 ${kw}`);
+  }
+
+  const okNav = executeProjectTools(baseProject(), [{ name: 'navigate', args: { spreadId: '圣三角' } }], { records: [] });
+  assert.equal(okNav.logs[0].ok, true);
+  assert.ok(okNav.workspaceCmds.some((c) => c.spreadId === 'three'), `模糊中文名圣三角解析到 three（实际 ${JSON.stringify(okNav.workspaceCmds)}）`);
+
+  const badNav = executeProjectTools(baseProject(), [{ name: 'navigate', args: { spreadId: '根本不存在的牌阵XYZ' } }], { records: [] });
+  assert.equal(badNav.logs[0].ok, false);
+  assert.ok(badNav.logs[0].result.includes('read_spread_library') && badNav.logs[0].result.includes('three'), '失败时返回可用牌阵示例列表');
+});

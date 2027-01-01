@@ -275,6 +275,11 @@ export function buildSpreadStatsBlock(spread: SpreadDef, cards: DrawnCard[]): st
   const unrevealedDrawn = cards.filter((c) => !c.revealed).length;
   const emptySlots = totalPositions - drawnIds.size;
 
+  // 1～2 张小牌阵不展开四元素配比统计，避免把两张牌硬讲成大格局套话
+  if (totalPositions <= 2) {
+    return `- 牌位总数：${totalPositions}；已翻开 ${revealed.length} 张（正位 ${up} 张 / 逆位 ${rev} 张）${unrevealedDrawn || emptySlots ? `；未翻开/未抽 ${unrevealedDrawn + emptySlots} 个牌位` : ''}（1～2 张小牌阵聚焦牌面本身与位置关系，无需大篇幅四元素统计）`;
+  }
+
   const lines = [
     `- 牌位总数：${totalPositions}；已翻开 ${revealed.length} 张（正位 ${up} 张 / 逆位 ${rev} 张，正位占比 ${upRatio}%）；未翻开已抽牌 ${unrevealedDrawn} 张；空牌位未抽取 ${emptySlots} 个`,
     `- 大小阿尔卡那：大阿尔卡那 ${major} 张 / 小阿尔卡那 ${minor} 张`,
@@ -337,7 +342,7 @@ export function buildSpreadAiPrompt(input: SpreadAiInput): string {
 - 求问者的问题：${cleanQ ? `「${cleanQ}」` : '（用户未填写具体问题，请围绕「' + topicName + '」主题与牌面能量给出开放式解读）'}
 ${spread.id === 'choice' ? `- 抉择选项定义：A = ${optionA || '选项 A'}；B = ${optionB || '选项 B'}（请围绕这两个具体选项对比解读）\n` : ''}${spread.id === 'triChoice' ? `- 三择一选项定义：A = ${optionA || '选项 A'}；B = ${optionB || '选项 B'}；C = ${optionC || '选项 C'}（请围绕这三个具体选项对比各自的起步条件、过程代价与最终结果，不要只按 A/B/C 代号空谈）\n` : ''}${extraContext?.trim() ? `- 求问者补充的现实背景 / 特别关注：${extraContext.trim()}\n` : ''}- 当前翻开状态：${allRevealed ? '全部牌位已翻开，可做完整牌阵解读' : '部分牌位尚未翻开或未抽取，仅基于已翻开的牌解读，严禁编造未翻开的牌'}
 
-【整体能量与元素统计】
+${spread.positions.length <= 2 ? '【已翻牌正逆概况（小牌阵简表）】' : '【整体能量与元素统计】'}
 ${buildSpreadStatsBlock(spread, input.cards)}
 
 【各牌位抽牌详情（已按牌阵牌位顺序排列）】
@@ -349,7 +354,17 @@ ${buildSpreadPositionsBlock(input)}
 - 请务必结合上面给出的具体牌意、关键词、正逆位与位置含义进行推演，可以引用牌面细节，但不要整段照抄字典原文；多写「为什么在这个位置这张牌意味着这件事」以及「它与前后/对宫牌位如何互相影响」。
 
 【输出结构（请严格使用以下 Markdown 二级标题分节）】
-## 一句话核心讯息
+${spread.positions.length <= 2 ? `## 一句话核心讯息
+用 1～2 句有穿透力、不绕弯的话点破这局牌最核心要传达的信息。
+
+## 牌位对照与核心矛盾
+紧扣这 ${spread.positions.length} 张牌的正逆位含义与牌位职责展开（两张牌重点写两者的呼应、冲突或拉扯），不展开大篇幅四元素配比统计。
+
+## 核心张力与隐藏盲点
+指出求问者当前最容易忽略的矛盾、自欺点或潜在资源（结合补充背景，如有）。
+
+## 行动建议与观察信号
+给出 2～3 条具体可执行的建议（能落到动作或话术层面），并列出 1～2 个现实里值得留意的验证信号。` : `## 一句话核心讯息
 用 1～2 句有穿透力、不绕弯的话点破这局牌最核心要传达的信息。
 
 ## 牌阵格局与能量走向
@@ -362,7 +377,57 @@ ${buildSpreadPositionsBlock(input)}
 指出求问者当前最容易忽略的矛盾、自欺点、情绪卡点或潜在资源（结合补充背景，如有）。
 
 ## 行动建议与观察信号
-给出 3 条具体、可执行、有先后顺序的建议（能落到动作或话术层面），并列出 2～3 个接下来在现实里值得留意的验证信号。`;
+给出 3 条具体、可执行、有先后顺序的建议（能落到动作或话术层面），并列出 2～3 个接下来在现实里值得留意的验证信号。`}`;
+}
+
+/**
+ * 追问对话式上下文（P1 优化）：
+ * 把固定牌面块放在 history 首条 user、初解放首条 assistant，后面跟最近最多 3 轮追问的 user/assistant 对，
+ * 本次追问作为最后的 user prompt。严格角色交替、固定前缀稳定可命中 Prompt Cache，不再每轮重复塞全部历史追问长文。
+ */
+export function buildSpreadFollowUpTurn(params: {
+  basePrompt: string;
+  currentReading: string;
+  followQuestion: string;
+  mode?: SpreadAiMode;
+}): { prompt: string; history: { role: 'user' | 'assistant'; content: string }[] } {
+  const { basePrompt, currentReading, followQuestion, mode = 'fortune' } = params;
+  const baseCut = basePrompt.split('【本轮解读要求】')[0].trimEnd();
+  const isCreation = mode === 'creation';
+
+  // 按 appendFollowUpMarkdown 的 `### 追问 N：问题` 标题切分初解与追问轮
+  const chunks = currentReading.trim().split(/(?=^### 追问\s*\d+[：:])/m);
+  const initialRaw = (chunks[0] || '').trim();
+  const initialText = initialRaw.length > 8000
+    ? initialRaw.slice(0, 8000) + '\n…（初解原文超长，此处保留前 8000 字核心内容）'
+    : initialRaw;
+  const pairs: { q: string; a: string }[] = [];
+  for (const ch of chunks.slice(1)) {
+    const m = ch.match(/^### 追问\s*\d+[：:]\s*([\s\S]*?)\n\n([\s\S]*)$/);
+    if (m && m[1].trim() && m[2].trim()) pairs.push({ q: m[1].trim(), a: m[2].trim() });
+  }
+  const recentPairs = pairs.slice(-3);
+
+  const history: { role: 'user' | 'assistant'; content: string }[] = [
+    { role: 'user', content: `${baseCut}\n\n（首条上下文为固定牌面资料，请先记下，后续回复围绕它展开。）` },
+    { role: 'assistant', content: initialText || '（初解记录为空）' },
+  ];
+  for (const p of recentPairs) {
+    history.push({ role: 'user', content: p.q }, { role: 'assistant', content: p.a });
+  }
+
+  const omittedNote = pairs.length > recentPairs.length
+    ? `\n（注：此前另有 ${pairs.length - recentPairs.length} 轮更细的追问已省略以精简上下文，核心结论请仍以初解与上面近几轮回答为准保持一致。）`
+    : '';
+  const prompt = `【${isCreation ? '作者' : '求问者'}本次追加追问】
+「${followQuestion.trim()}」${omittedNote}
+
+请直接、具体地回答（400～900 字，视问题复杂度调整）：
+1. 必须回到最前面给出的具体牌面与牌位${isCreation ? '的原型动作、正逆位与防御错位视角' : '寻找依据（指出是哪几张牌、什么正逆位支持判断）'}，不要抛开牌阵空谈，也不要与前面的解读自相矛盾（若要补充新角度请说明是对原解读的细化）。
+2. ${isCreation ? '严格遵守大纲铁律、边界线与知情锁，严禁提前说破；提供可供作者拍板的具体动作/场景选项，不要把牌面直译成外部奇遇。' : '结合现实处境给出可执行建议，不宿命论、不恐吓。'}
+3. 不要重复整篇长解读，不要客套开场白；用简洁 Markdown（加粗或短列表）把判断、理由与建议讲清楚。`;
+
+  return { prompt, history };
 }
 
 export function buildSpreadFollowUpPrompt(params: {

@@ -23,7 +23,7 @@ npm run dev           # 开发预览（支持 --host / --port 参数透传）
 npm run build         # 生产构建输出至 dist/（自动同步牌面插画清单）
 npm run preview       # 本地预览生产构建
 npm run pack:release  # 打包含启动脚本、README 与 CHANGELOG 的发布 zip 到 release/
-npm test              # 31 项单元测试（纯函数 + 局域网同步桥与在线更新器本地 HTTP 集成测试）
+npm test              # 37 项单元测试（纯函数 + 局域网同步桥与在线更新器本地 HTTP 集成测试）
 npm run build:mobile # 原生壳专用扁平前端构建输出至 dist-mobile/
 npm run cap:sync     # 构建 dist-mobile 并同步进 android/ 原生壳工程
 npm run test:e2e      # 串跑八组跨平台无头 Chrome E2E 共 29 组场景（需先 npm run build；需 Node ≥ 22 与 Chrome/Chromium/Edge，可用 CHROME_PATH 指定浏览器；零真实 API 与搜索额度消耗）
@@ -51,7 +51,7 @@ npm run test:e2e:mobile  # 单独跑手机端五模块 + 手机/电脑双向同�
   - 「自动检查更新」**默认开启**，每 12 小时检查一次 GitHub 最新 Release，有新版只显示提示卡片；
   - 「自动拉取并安装更新」**默认关闭**；开启后自动下载替换，但任何情况下都需你手动点 **「立即刷新生效」** 才刷新页面，不会打断写作；
   - 用 `npm run dev` 或发布包启动器运行时支持一键拉取并热替换前端静态文件（更新前自动同盘备份、失败自动回滚，也可手动点「回滚上次在线更新」；`sync-data/` 与浏览器书稿数据完全不动）；纯静态托管或原生 APK 内会自动识别为「去 Release 页下载新版」。
-- **提示词结构审计文档**：完整提示词家族拆解、实测字数与优化路线见 **[docs/PROMPT_STRUCTURE_AUDIT.md](./docs/PROMPT_STRUCTURE_AUDIT.md)**。
+- **提示词结构审计文档**：完整提示词家族拆解、实测字数与优化路线见 **[docs/PROMPT_STRUCTURE_AUDIT.md](./docs/PROMPT_STRUCTURE_AUDIT.md)**。 审计表中的 P0/P1/P2 共 6 项优化（铁律/七维/术语不硬切且超限显式标剩余字数、工具说明压缩至 4,154 字、牌阵追问改 `history` 对话流以命中前缀缓存、开题特别要求移至近因位、≤2 张小牌阵精简结构、`navigate` 支持中文模糊匹配）已在 **v0.23.0** 全部落地。
 
 ---
 
@@ -245,7 +245,7 @@ CHANGELOG.md          版本更新日志
 
 ### 1. 持续集成 CI（`.github/workflows/ci.yml`）
 - 触发时机：**每次 push（任意分支）**、pull request、或在 GitHub Actions 页手动 `workflow_dispatch`。同一分支新 push 自动取消上一次未跑完的 CI。
-- **硬门禁（失败判红）**：`npm ci` → `npx tsc --noEmit`（类型检查）→ `npm test`（31 项单测）→ `npm run build`（生产构建）→ `npm run test:e2e`（ubuntu-latest 上用预装 Chrome 跑 8 套共 29 组无头 E2E，全程 Mock SSE 与本地搜索桩，**不消耗任何真实 API / 搜索额度**，无需配置任何 secrets）。
+- **硬门禁（失败判红）**：`npm ci` → `npx tsc --noEmit`（类型检查）→ `npm test`（37 项单测）→ `npm run build`（生产构建）→ `npm run test:e2e`（ubuntu-latest 上用预装 Chrome 跑 8 套共 29 组无头 E2E，全程 Mock SSE 与本地搜索桩，**不消耗任何真实 API / 搜索额度**，无需配置任何 secrets）。
 - **非阻塞报告**：`npm run lint` 目前为 `continue-on-error: true`（因历史代码存有 58 个存量 ESLint 基线告警待逐步清理），会在运行记录里给出 warning 而不阻塞 push；清理完成后可改回硬门禁。
 
 ### 2. 推标签自动发 Release（`.github/workflows/release.yml`）

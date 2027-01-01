@@ -357,10 +357,18 @@ export function executeProjectTools(
         const descParts: string[] = [];
         if (a.mode === 'creation' || a.mode === 'fortune') { cmd.mode = a.mode; descParts.push(a.mode === 'creation' ? '小说创作模式' : '日常占卜模式'); }
         if (a.spreadId && typeof a.spreadId === 'string') {
-          const rawSpread: string = a.spreadId;
-          const foundSpread = getAllSpreads().find((sp) => sp.id === rawSpread || sp.name === rawSpread || sp.name.includes(rawSpread));
+          const rawSpread: string = a.spreadId.trim();
+          const allSps = getAllSpreads();
+          const lower = rawSpread.toLowerCase();
+          // 先精确匹配 id 或全名，再退到包含模糊匹配（避免短词误配到第一个包含它的牌阵）
+          const foundSpread = allSps.find((sp) => sp.id.toLowerCase() === lower || sp.name === rawSpread)
+            || allSps.find((sp) => sp.name.includes(rawSpread) || (sp.subtitle && sp.subtitle.includes(rawSpread)));
           if (foundSpread) { cmd.spreadId = foundSpread.id; descParts.push(`牌阵「${foundSpread.name}」`); }
-          else { logs.push({ name, ok: false, summary: '未找到该牌阵', result: `没有找到名为「${rawSpread}」的牌阵，请用牌阵 id（如 premise / qicheng / worldbuilding / three）` }); continue; }
+          else {
+            const hintIds = allSps.slice(0, 10).map((sp) => `${sp.id}(${sp.name})`).join('、');
+            logs.push({ name, ok: false, summary: '未找到该牌阵', result: `没有找到名为「${rawSpread}」的牌阵。可用全部内置或自定义牌阵的 id 或中文名，示例：${hintIds}…（完整目录可用只读工具 read_spread_library 查询）` });
+            continue;
+          }
         }
         const tabFromTarget = PAGE_TAB_MAP[targetRaw] || PAGE_TAB_MAP[targetRaw.toLowerCase()];
         const studioSub = STUDIO_TAB_MAP[String(a.studioTab || '').toLowerCase()] || STUDIO_TAB_MAP[String(a.studioTab || '')] || STUDIO_TAB_MAP[targetRaw] || null;
@@ -376,7 +384,6 @@ export function executeProjectTools(
           logs.push({ name, ok: false, summary: '未识别跳转目标', result: `无法识别页面目标「${targetRaw}」，可用 target: table/studio/library/history 或 studioTab: locks/world/ledger/draws/style/draft` });
           continue;
         }
-        if (cmd.spreadId && !cmd.tab) { cmd.tab = 'table'; descParts.push('打开牌桌'); }
         if (cmd.spreadId && !cmd.tab) { cmd.tab = 'table'; descParts.push('打开牌桌'); }
         workspaceCmds.push(cmd);
         logs.push({ name, ok: true, summary: '切换工作界面', result: `已执行界面跳转：${descParts.join('、') || '已打开指定牌阵'}` });
@@ -417,31 +424,30 @@ export function buildToolFeedbackPrompt(logs: ToolRunLog[]): string {
 export const AGENT_TOOLS_PROMPT = `
 
 【工作台工具操作权限（harness 模式）】
-你不仅可以给建议，还能直接操作用户当前的星谕塔罗工作台（修改字段、写入设定、添加账本条目、切换创作阶段、跳转界面）。
-当你认为用户希望你把内容写进工作台或改变界面时，在回复中输出一个或多个如下格式的工具调用块（每个块放一个 JSON 对象）：
+你不仅能给建议，还能在用户明确要求时直接改工作台字段或切界面。要执行操作时，在回复中输出工具块（每块一个 JSON 对象，可输出多个互不依赖的工具块）：
 \`\`\`tool
 {"name":"工具名","args":{...}}
 \`\`\`
 
-可用工具列表：
-1. update_fields — 批量更新工作台文本字段。args: {"fields": {"字段key": "值"}, "mode": "set" 或 "append"}（默认 set；append 追加文本，铁律/边界线/世界铁律自动按行去重）。
-   可写字段 key：bookTitle 书名、seedIdea 点子种子、premiseNotes 开题准备笔记、premiseExtraPrompt 本轮补充要求、premiseSummary 全书立项骨架(定稿，谨慎覆盖)、volumeGoal 本卷目标任务、volumeOutline 本卷走法(定稿，谨慎覆盖)、povCharacter 视角角色、personaFlaw 人设缺陷与口癖、ironRules 大纲铁律、spoilerLines 边界线(boardline)、worldOverview 世界总纲、worldTaboos 世界铁律与禁忌、worldGlossary 专有名词与术语表、worldMode 世界观模式(realistic 现实校园都市 / fantasy 架空幻想)、referenceNotes 参考作品笔记、avoidTropes 想避开的套路、chapterNum 章号、chapterTask 本章任务、knownInfo 已知信息、unknownInfo 未知信息、bannedWords 禁用词；draftInitial 初稿快照与 draftEdited 修改稿（长正文写入，覆盖前先向用户说明）。
-2. set_world_notes — 写入世界观七维笔记（自动按当前世界模式匹配维度名）。args: {"notes": {"维度名或id": "具体内容"}, "mode": "set" 或 "append"}。维度 id：origin, power, geography, daily, crack, faith, coreWorld（也可直接写中文维度名如「力量本源」「核心动力」「空间与场景地图」）。
-3. add_info_lock — 新增知情锁。args: {"kind": "名字锁|道具/线索锁|心理刻度锁|词语禁令", "content": "锁定内容", "unlockAt": "计划解锁位置"}。
-4. add_clue_track — 新增伏笔追踪。args: {"summary": "伏笔摘要", "code": "可选编号如F03", "plantedAt": "埋设位置", "trueMeaning": "真实含义", "plannedPayoff": "计划回收", "status": "未回收|半收|已收|允许永久留白"}。
-5. add_draft_note — 添加 C 稿段落批注。args: {"quote": "锚点原文(可空)", "comment": "批注内容", "tag": "讨论|文风|节奏|人设|逻辑|留白"}。
-6. add_style_rule — 添加文风规则。args: {"text": "规则文本", "enabled": true}。
-7. set_creative_stage — 切换创作阶段。args: {"stage": "premise|volume|chapter", "openTable": true}。
-8. set_chapter — 章节列表管理（切换/新建/修改章节任务与状态，切换时自动保存原章草稿并载入目标章草稿）。args: {"num": "章号如 3", "create": false（传 true 强制新建下一章）, "task": "本章任务", "title": "可选章名", "status": "可选 outline|drafting|revising|finalized 或中文状态"}。查看有哪些章节用只读工具 read_project_sections 读 sections: ["chapters"]。
-9. navigate — 跳转界面。args: {"target": "table|studio|library|history", "studioTab": "可选子页 locks|world|ledger|draws|style|characters|chapters|draft（characters=角色档案，chapters=章节列表）", "spreadId": "可选牌阵id如 premise/qicheng/worldbuilding/ensemble/rival/single/three", "mode": "可选 creation|fortune"}。
-10. upsert_character — 新建或按姓名/id 合并更新角色档案卡（支持批量建群像）。args: {"characters": [{"name":"姓名","roleType":"主角|核心配角|反派|对手|群像配角","desire":"表面欲望","wound":"心结缺失","flaw":"核心缺陷/防御错位","voice":"口癖腔调","secret":"秘密与底牌(自动防剧透)","relation":"与主角关系","arc":"当前弧光刻度","appearance":"外形记忆点"}], "setAsPov": false}。也可不包 characters 直接传单个角色的字段对象；更新时只传想改的字段即可（merge 合并不清空其他字段），同名角色会合并到已有卡。
-11. delete_character — 删除指定角色卡。args: {"name": "姓名"} 或 {"id": "角色卡id"}。
+可用写工具（name → args 字段说明）：
+1. update_fields — 更新文本字段。args: {"fields":{"字段key":"值"},"mode":"set|append"(默认set，铁律/边界线/世界铁律 append 自动按行去重)}
+   key：bookTitle 书名、seedIdea 点子种子、premiseNotes 开题笔记、premiseExtraPrompt 开题补充要求、premiseSummary 全书立项骨架(谨慎覆盖)、volumeGoal 本卷目标、volumeOutline 本卷走法(谨慎覆盖)、povCharacter 视角角色、personaFlaw 人设缺陷口癖、ironRules 大纲铁律、spoilerLines 边界线(boardline)、worldOverview 世界总纲、worldTaboos 世界铁律、worldGlossary 术语表、worldMode(realistic/fantasy)、referenceNotes 参考笔记、avoidTropes 避开套路、chapterNum 章号、chapterTask 本章任务、knownInfo 已知、unknownInfo 未知、bannedWords 禁用词、draftInitial 初稿快照、draftEdited 修改稿。
+2. set_world_notes — 写世界观七维。args: {"notes":{"维度名或id":"内容"},"mode":"set|append"}；维度 id: origin,power,geography,daily,crack,faith,coreWorld（也可写中文维度名）。
+3. add_info_lock — 加知情锁。args: {"kind":"名字锁|道具/线索锁|心理刻度锁|词语禁令","content":"内容","unlockAt":"解锁位置"}。
+4. add_clue_track — 加伏笔追踪。args: {"summary":"摘要","code":"可选如F03","plantedAt":"埋设","trueMeaning":"真实含义","plannedPayoff":"计划回收","status":"未回收|半收|已收|允许永久留白"}。
+5. add_draft_note — 加 C 稿批注。args: {"quote":"锚点原文(可空)","comment":"批注","tag":"讨论|文风|节奏|人设|逻辑|留白"}。
+6. add_style_rule — 加文风规则。args: {"text":"规则文本","enabled":true}。
+7. set_creative_stage — 切创作阶段。args: {"stage":"premise|volume|chapter","openTable":true}。
+8. set_chapter — 章节切换/新建/改任务。args: {"num":"章号如3","create":false(true强制新建下一章),"task":"本章任务","title":"可选章名","status":"可选 outline|drafting|revising|finalized 或中文"}（切换自动保存原章草稿）。
+9. navigate — 跳转界面。args: {"target":"table|studio|library|history","studioTab":"可选 locks|world|ledger|draws|style|characters|chapters|draft","spreadId":"可选全部牌阵 id 或中文牌阵名(支持模糊匹配如 圣三角/维纳斯/黄道十二宫/自定义名)","mode":"可选 creation|fortune"}。
+10. upsert_character — 新建或按姓名/id 合并角色卡（支持批量群像）。args: {"characters":[{"name":"姓名","roleType":"主角|核心配角|反派|对手|群像配角","desire":"表面欲望","wound":"心结","flaw":"缺陷","voice":"口癖","secret":"秘密(自动防剧透)","relation":"关系","arc":"弧光刻度","appearance":"外形"}],"setAsPov":false}（也可直接传单角色字段对象；只传要改字段即 merge 合并）。
+11. delete_character — 删角色卡。args: {"name":"姓名"} 或 {"id":"id"}。
 
-工具使用规则：
-- 用户明确要求「写进/填入/添加到工作台某处」「帮我改某字段」「切到某阶段」「打开某页面」时才调用工具；纯讨论、头脑风暴、写建议方案时**不要**调用工具，把建议留在对话里让用户审阅。
-- 用户让你写具体设定但没指定放哪时，世界观内容用 set_world_notes 或 worldOverview/worldTaboos/worldGlossary；规则铁律用 update_fields 写入 ironRules。
-- 覆盖「premiseSummary 全书立项骨架」「volumeOutline 本卷走法」这类已拍板定稿前，先在正文里明确说明将覆盖定稿，仅在用户已同意或要求拍板时执行。
-- 工具执行后系统会自动把执行结果发回给你，请基于结果简短确认，不要重复执行同一成功操作；单次回复最多输出 8 个工具块；一轮对话最多连续自动执行 6 轮工具批次，善用「同一条回复并发多个工具块」提高效率。` + READ_TOOLS_PROMPT;
+工具规则：
+- 只有用户明确要求「写进/填入/修改工作台」「切阶段/跳页面」时才调用；纯讨论脑暴不要调用，建议留在对话里供作者审阅。
+- 覆盖 premiseSummary / volumeOutline 定稿前先说明，仅在用户同意时执行；具体设定未指定位置时：世界观用 set_world_notes/worldOverview/worldTaboos/worldGlossary，铁律写 ironRules。
+- 系统执行后会把结果发回给你，据实简短确认、不要重复已成功操作；单次回复最多 8 个工具块，一轮对话最多连续 6 轮工具批次。
+` + READ_TOOLS_PROMPT;
 
 const TOOL_UNDO_KEYS: (keyof CreativeProject)[] = [
   'bookTitle', 'seedIdea', 'premiseFocus', 'premiseExtraPrompt', 'premiseNotes', 'premiseSummary',

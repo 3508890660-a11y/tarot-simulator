@@ -4,6 +4,7 @@ import type { CreativeProject, AiChatMessage } from '@/types/creative';
 import type { LiveTableSnapshot, ReadingRecord } from '@/types/tarot';
 import { bookDisplayTitle, type BookShelfBundle } from '@/lib/bookshelf';
 import { buildWorkspaceIndex, READ_TOOLS_PROMPT, type ReadToolContext } from '@/lib/agentReadTools';
+import { clipWithOmissionNote } from '@/lib/promptClip';
 import { callChatCompletion, callChatWithAutoContinue, isLengthFinishReason } from '@/lib/llmClient';
 import { buildContinuationPrompt, clampAutoContinueRounds, mergeContinuationText } from '@/lib/continuation';
 import { makeId } from '@/lib/random';
@@ -88,17 +89,18 @@ function buildSystemPrompt(project: CreativeProject, includeContext: boolean, to
   }
 
   const parts: string[] = [];
+  // 无工具分支下若内容超限，按行截断并显式标注剩余字数，提示用户补充全文（铁律/世界禁忌不截断）
   parts.push(`【当前作品】《${project.bookTitle || '未命名作品'}》`);
-  if (project.premiseSummary.trim()) parts.push(`【已拍板全书立项骨架】\n${project.premiseSummary.trim().slice(0, 1400)}`);
-  if (project.volumeOutline.trim()) parts.push(`【本卷已拍板走法】\n${project.volumeOutline.trim().slice(0, 900)}`);
-  if (project.ironRules.trim()) parts.push(`【已锁定大纲铁律（不可违反）】\n${project.ironRules.trim().slice(0, 900)}`);
-  if (project.spoilerLines.trim()) parts.push(`【边界线】${project.spoilerLines.trim().slice(0, 500)}`);
-  if (project.povCharacter.trim() || project.personaFlaw.trim()) parts.push(`【视角与人设缺陷】${project.povCharacter}：${project.personaFlaw}`.slice(0, 500));
-  if ((project.premiseNotes || '').trim()) parts.push(`【作者开题前期准备笔记（尚未锁定的素材积累）】\n${project.premiseNotes.trim().slice(0, 900)}`);
-  if ((project.referenceNotes || '').trim()) parts.push(`【参考作品资料笔记（仅用于理解对标气质/结构，不照抄）】\n${project.referenceNotes.trim().slice(0, 1200)}`);
+  if (project.premiseSummary.trim()) parts.push(`【已拍板全书立项骨架】\n${clipWithOmissionNote(project.premiseSummary, 3000, '全书立项骨架', 'premiseSummary', false)}`);
+  if (project.volumeOutline.trim()) parts.push(`【本卷已拍板走法】\n${clipWithOmissionNote(project.volumeOutline, 2500, '本卷走法', 'volumeOutline', false)}`);
+  if (project.ironRules.trim()) parts.push(`【已锁定大纲铁律（不可违反，完整列出）】\n${project.ironRules.trim()}`);
+  if (project.spoilerLines.trim()) parts.push(`【边界线（完整列出）】\n${project.spoilerLines.trim()}`);
+  if (project.povCharacter.trim() || project.personaFlaw.trim()) parts.push(`【视角与人设缺陷】${project.povCharacter}：${project.personaFlaw}`);
+  if ((project.premiseNotes || '').trim()) parts.push(`【作者开题前期准备笔记（尚未锁定的素材积累）】\n${clipWithOmissionNote(project.premiseNotes, 2000, '开题准备笔记', 'premiseNotes', false)}`);
+  if ((project.referenceNotes || '').trim()) parts.push(`【参考作品资料笔记（仅用于理解对标气质/结构，不照抄）】\n${clipWithOmissionNote(project.referenceNotes, 1800, '参考作品资料笔记', 'referenceNotes', false)}`);
   if (project.worldOverview.trim() || project.worldTaboos.trim()) {
-    parts.push(`【世界观总纲】${project.worldOverview.trim().slice(0, 400)}`);
-    if (project.worldTaboos.trim()) parts.push(`【世界铁律禁忌】${project.worldTaboos.trim().slice(0, 600)}`);
+    if (project.worldOverview.trim()) parts.push(`【世界观总纲】\n${clipWithOmissionNote(project.worldOverview, 2000, '世界观总纲', 'worldOverview', false)}`);
+    if (project.worldTaboos.trim()) parts.push(`【世界铁律禁忌（完整列出）】\n${project.worldTaboos.trim()}`);
   }
   const wModeLine = project.worldMode === 'realistic'
     ? '当前世界观模式为「现实/类现实」（七维 id 映射：origin=核心动力与稀缺资源，power=组织与权力结构，geography=空间与场景地图，daily=日常节律与群体文化，crack=现实矛盾与压力源，faith=价值观与心理禁忌，coreWorld=核心张力）'

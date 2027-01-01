@@ -7,6 +7,7 @@ import { analyzePattern, getCandidateDirections } from './creationAnalysis';
 import { DEFAULT_STYLE_RULES } from '@/data/creativePresets';
 import { getWorldDimensions } from './worldDimensions';
 import { buildCharactersPromptBlock } from './characters';
+import { clipWithOmissionNote } from './promptClip';
 
 const cleanPos = (s: string) => s.replace(/^\d+\s*/, '');
 
@@ -28,19 +29,23 @@ function lockSummary(project: CreativeProject): string {
 }
 
 
-export function worldContextBlock(project: CreativeProject): string {
+export function worldContextBlock(project: CreativeProject, allowToolRead = false): string {
   const parts: string[] = [];
-  if (project.worldOverview.trim()) parts.push(`【世界总纲底色】${project.worldOverview.trim().slice(0, 700)}`);
+  if (project.worldOverview.trim()) parts.push(`【世界总纲底色】${clipWithOmissionNote(project.worldOverview, 2000, '世界总纲底色', 'worldOverview', allowToolRead)}`);
   const dims = getWorldDimensions(project.worldMode);
+  // 七维与术语表取消整体 1800/500 硬切：每一维完整保留，单维极长时也只按换行截并显式标注剩余字数
   const notes = dims
-    .map((d) => (project.worldNotes[d.id] || '').trim() ? `- ${d.label}：${(project.worldNotes[d.id] || '').trim()}` : '')
+    .map((d) => {
+      const val = (project.worldNotes[d.id] || '').trim();
+      return val ? `- ${d.label}：${clipWithOmissionNote(val, 2000, `七维·${d.label}`, 'worldNotes', allowToolRead)}` : '';
+    })
     .filter(Boolean)
     .join('\n');
-  if (notes) parts.push(`【${project.worldMode === 'realistic' ? '现实/类现实世界七维' : '世界观'}设定定稿（创作须保持一致）】\n${notes.slice(0, 1800)}`);
+  if (notes) parts.push(`【${project.worldMode === 'realistic' ? '现实/类现实世界七维' : '世界观'}设定定稿（创作须保持一致）】\n${notes}`);
   const taboos = nonEmptyLines(project.worldTaboos).map((l, i) => `${i + 1}. ${l.replace(/^\d+[.、]\s*/, '')}`).join('\n');
   if (taboos) parts.push(`【世界铁律与禁忌（最高优先级，严禁违反）】\n${taboos}`);
-  if (project.worldGlossary.trim()) parts.push(`【世界专有名词与术语表（优先沿用，不要自行乱起名）】\n${project.worldGlossary.trim().slice(0, 500)}`);
-  if ((project.referenceNotes || '').trim()) parts.push(`【参考作品资料与对标笔记（仅用于理解气质、结构与卖点，严禁照抄设定或桥段，也不要把参考书名硬写进正文）】\n${project.referenceNotes.trim().slice(0, 1800)}`);
+  if (project.worldGlossary.trim()) parts.push(`【世界专有名词与术语表（优先沿用，不要自行乱起名）】\n${project.worldGlossary.trim()}`);
+  if ((project.referenceNotes || '').trim()) parts.push(`【参考作品资料与对标笔记（仅用于理解气质、结构与卖点，严禁照抄设定或桥段，也不要把参考书名硬写进正文）】\n${clipWithOmissionNote(project.referenceNotes, 1800, '参考作品资料与对标笔记', 'referenceNotes', allowToolRead)}`);
   return parts.length ? parts.join('\n') + '\n\n' : '';
 }
 
@@ -145,8 +150,8 @@ export function buildPromptB(project: CreativeProject, spreadForPos?: SpreadDef)
 
   return `请写第${project.chapterNum || 'X'}章初稿，第三人称限知紧贴${project.povCharacter || '视角角色'}（绝不进入其他角色内心，绝不越界全知）。
 
-${project.premiseSummary.trim() ? `【全书已锁定立项骨架】${project.premiseSummary.trim().slice(0, 1200)}
-` : ''}${project.volumeOutline.trim() ? `【本卷已拍板走法/细纲约束】${project.volumeOutline.trim().slice(0, 1200)}
+${project.premiseSummary.trim() ? `【全书已锁定立项骨架】${clipWithOmissionNote(project.premiseSummary, 3000, '全书已锁定立项骨架', 'premiseSummary', false)}
+` : ''}${project.volumeOutline.trim() ? `【本卷已拍板走法/细纲约束】${clipWithOmissionNote(project.volumeOutline, 3000, '本卷已拍板走法', 'volumeOutline', false)}
 ` : ''}${worldContextBlock(project) ? `【世界观一致性约束（自动汇总你的设定集）】
 ${worldContextBlock(project).trimEnd()}
 ` : ''}${buildCharactersPromptBlock(project) ? `【多角色档案卡（严格按各卡欲望/心结/口癖写人，严禁让「秘密与底牌」提前说破）】
@@ -249,7 +254,7 @@ export function buildPremisePrompt(project: CreativeProject, spread: SpreadDef, 
 【我脑子里的点子种子】${project.seedIdea.trim() || '（作者暂未写具体点子，可根据牌形提供反差强烈的方向供我选，不要替我锁定）'}
 【题材 / 类型方向】${project.genreTags.length ? project.genreTags.join('、') : '（不限定，可由牌形建议，但须说明理由）'}
 【我特别想避开的 AI 常见套路】${project.avoidTropes.trim() || '（默认避免：误会不沟通硬拖、天降金手指碾压、角色为推剧情强行降智、结尾强行大团圆和解、章章升华讲道理）'}
-${project.bookTitle.trim() ? `【暂定书名/代号】${project.bookTitle.trim()}\n` : ''}${project.personaFlaw.trim() ? `【我已有的角色雏形/偏好（仅供参考，不代表锁定）】${project.personaFlaw.trim()}\n` : ''}${(project.premiseNotes || '').trim() ? `【我目前积累的开题准备笔记（重要：请优先结合这些素材与想法发散，不要无视或推翻其中已写思路）】\n${project.premiseNotes.trim().slice(0, 1600)}\n\n` : ''}【我已锁定的底线（若有，不可违背）】
+${project.bookTitle.trim() ? `【暂定书名/代号】${project.bookTitle.trim()}\n` : ''}${project.personaFlaw.trim() ? `【我已有的角色雏形/偏好（仅供参考，不代表锁定）】${project.personaFlaw.trim()}\n` : ''}${(project.premiseNotes || '').trim() ? `【我目前积累的开题准备笔记（重要：请优先结合这些素材与想法发散，不要无视或推翻其中已写思路）】\n${clipWithOmissionNote(project.premiseNotes, 2400, '开题前期准备笔记', 'premiseNotes', false)}\n\n` : ''}【我已锁定的底线（若有，不可违背）】
 ${numberedOr(project.ironRules, '暂无硬底线，由我先从你推荐的方案中挑选并修改')}
 【边界线 boardline 倾向（未定稿前的初步想法）】
 ${lockSummary(project)}
@@ -260,7 +265,9 @@ ${cardList}
 【本地牌形结构初盘（供你校验，不必盲从）】
 ${pattern.summaryLines.map((s) => `- ${s}`).join('\n')}
 
-请严格遵守：塔罗是灵感杠杆不是命运合同；牌面给的是原型张力而不是剧情剧本（严禁抽到死神就写死人、抽到圣杯八就写离家出走）；先看牌形结构与缺失，再把牌义映射到冲突张力；不吹捧牌阵准，不强行把所有牌圆成一句话鸡汤。先不要写正文，也不要写具体章节细纲。${(project.premiseExtraPrompt || '').trim() ? `\n\n【本轮作者特别要求（优先满足，若与下方默认小节侧重冲突，以本条为准）】\n${project.premiseExtraPrompt.trim()}` : ''}`;
+请严格遵守：塔罗是灵感杠杆不是命运合同；牌面给的是原型张力而不是剧情剧本（严禁抽到死神就写死人、抽到圣杯八就写离家出走）；先看牌形结构与缺失，再把牌义映射到冲突张力；不吹捧牌阵准，不强行把所有牌圆成一句话鸡汤。先不要写正文，也不要写具体章节细纲。
+
+【优先级约定】作者本轮特别要求 > 已锁定底线铁律 > 下方默认小节模板（三者冲突时按此顺序取舍）。`;
 
   const closingLine = '\n\n> 说明：本轮内容仅作前期准备与候选参考，不代表开题流程已完成。请由作者继续比较、补充准备笔记或发起下一轮聚焦讨论；只有作者主动确认拍板后才会进入分卷规划。';
 
@@ -340,7 +347,12 @@ ${pattern.summaryLines.map((s) => `- ${s}`).join('\n')}
 - 如果只建议先拿一个方向继续试错，你推荐上面哪几个元素的组合、为什么（3～4 句即可）；最后明确写一句：「以上仅为前期准备参考，开题尚未定稿，欢迎继续补充资料或多轮发散后再拍板」。`;
   }
 
-  return header + '\n\n' + body + closingLine;
+  // 把作者本轮特别要求放到默认小节模板之后（最靠近生成位置的近因位），确保高优先级诉求不被模板格式淹没
+  const extraBlock = (project.premiseExtraPrompt || '').trim()
+    ? `\n\n【作者本轮特别要求（最高优先级：若与上方默认小节结构/侧重冲突，以本条为准；仍须遵守底线铁律）】\n${project.premiseExtraPrompt.trim()}`
+    : '';
+
+  return header + '\n\n' + body + extraBlock + closingLine;
 }
 
 /** 世界观六芒星专属提示词：按 worldMode 自动适配现实/类现实或架空幻想 */

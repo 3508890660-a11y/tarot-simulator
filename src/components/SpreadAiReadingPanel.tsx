@@ -4,7 +4,7 @@ import type { DrawnCard, SpreadDef, TopicId } from '@/types/tarot';
 import type { CreativeProject } from '@/types/creative';
 import { callChatCompletion, callChatWithAutoContinue, isLengthFinishReason, resolveEndpointUrl } from '@/lib/llmClient';
 import { buildContinuationPrompt, clampAutoContinueRounds, mergeContinuationText } from '@/lib/continuation';
-import { buildSpreadAiPrompt, buildSpreadFollowUpPrompt, appendFollowUpMarkdown, SPREAD_AI_SYSTEM_PROMPT, SPREAD_AI_CREATION_SYSTEM_PROMPT, getSpreadAiStyles, SPREAD_AI_LENGTHS, type SpreadAiStyle, type SpreadAiLength, type SpreadAiMode } from '@/lib/aiSpreadReading';
+import { buildSpreadAiPrompt, buildSpreadFollowUpTurn, appendFollowUpMarkdown, SPREAD_AI_SYSTEM_PROMPT, SPREAD_AI_CREATION_SYSTEM_PROMPT, getSpreadAiStyles, SPREAD_AI_LENGTHS, type SpreadAiStyle, type SpreadAiLength, type SpreadAiMode } from '@/lib/aiSpreadReading';
 import { formatReadingMarkdown } from '@/lib/interpret';
 import { downloadTextFile } from '@/lib/exportSpread';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
@@ -217,7 +217,8 @@ export const SpreadAiReadingPanel: React.FC<Props> = ({
     startTimers();
 
     const basePrompt = mainPromptRef.current || currentPrompt;
-    const promptToSend = buildSpreadFollowUpPrompt({ basePrompt, currentReading: valueRef.current, followQuestion: q, mode });
+    const followTurn = buildSpreadFollowUpTurn({ basePrompt, currentReading: valueRef.current, followQuestion: q, mode });
+    const promptToSend = followTurn.prompt;
     let latest = '';
     try {
       const res = await callChatWithAutoContinue({
@@ -225,6 +226,7 @@ export const SpreadAiReadingPanel: React.FC<Props> = ({
         apiKey,
         prompt: promptToSend,
         systemPrompt: sysPrompt,
+        history: followTurn.history,
         signal: controller.signal,
         autoContinue: settings.autoContinue === true,
         maxAutoRounds: settings.autoContinue === true ? clampAutoContinueRounds(settings.autoContinueRounds) : 0,

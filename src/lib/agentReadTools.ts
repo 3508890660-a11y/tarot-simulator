@@ -761,31 +761,21 @@ export function executeReadTool(call: ToolCallSpec, activeProject: CreativeProje
 
 export const READ_TOOLS_PROMPT = `
 
-【全模块按需读取权限（可读取应用内所有功能的数据，不必一次性塞进上下文）】
-你可以读取整个星谕塔罗应用里各个功能的数据，而不只是当前书的几个摘要字段。系统提示词里给你的【全工作台按需读取索引】只包含目录 key 与字数/条数规模、书架书目概览和牌桌一句话状态；需要具体内容时，请主动调用下面的只读工具定点拉取（只读工具绝不修改用户数据）。
+【全模块按需只读权限】
+系统给你的【全工作台按需读取索引】只有目录 key 与规模；需要具体内容时用只读工具定点拉取（绝不修改数据），格式同样用 \`\`\`tool {"name":"工具名","args":{...}} \`\`\` 代码块：
 
-可用只读工具列表：
-R1. get_workspace_index — 重新获取最新全工作台目录索引。args: {}（刚改过工作台后想刷新索引时可用）。
-R2. read_project_sections — 按区块 key 定点读取某本书的创作内容（最常用）。args: {"sections": ["区块key1", "区块key2"], "bookId": "可选：书架其他书的 id 或书名（不填默认当前活跃书）", "maxChars": 可选字符上限默认16000, "offset": 可选起始字符下标默认0（长文分页续读用，建议一次只传1个长区块）, "archiveLimit": 可选，读抽牌档案时返回最近几局（默认10）}
-   常用 sections 区块 key：
-   - basic（书名/题材/开题种子/想避开的套路）、premiseSummary（立项骨架定稿）、premiseNotes（开题准备笔记）、premiseAll（开题资料整包）
-   - volume（本卷目标与走法）、character（视角角色与人设缺陷）、ironRules（大纲铁律）、spoilerLines（边界线 boardline）、infoLocks（知情锁明细）
-   - world（世界观全集：总纲+七维+铁律+术语表）、worldNotes（仅七维）、worldOverview、worldTaboos、worldGlossary、referenceNotes（《》参考作品资料笔记）
-   - clues（伏笔账本明细：编号/状态/真实含义/计划回收）、cluePairs（异常-解释线索配对）
-   - chapterPlan（本章任务/已知未知信息/上一章结尾/字数与禁用词）、styleRules（文风规则库）、bannedWords、choices（牌位 A/B 拍板）
-   - lastDraw（最近一次创作抽牌）、drawArchive（创作抽牌档案）、lastAiOutput（工作台最近一次直连 AI 输出原文）
-   - draftInitial（AI 初稿快照）、draftEdited（人工修改稿）、draftAiReport（AI 改稿报告留档）、draftNotes（C 稿段落批注）、draftAll（改稿全流程整包，较长慎用）
-   - chapters（章节列表各章任务与进度）、characters（多角色档案卡）
-   也可以直接传单个字段英文名或中文别名（如 "volumeGoal"、"初稿"、"批注"、"伏笔"、"知情锁"）。
-R3. read_table_state — 读取占卜牌桌当前实时状态。args: {"includeMeaning": false(是否附每张已翻牌意要点), "includeAiReading": true(是否附右栏当前 AI 解析全文), "includeUnrevealed": false(默认不偷看未翻开牌面，仅当用户明确要看未翻开牌时才设 true)}
-   能读到：当前是日常占卜还是小说创作模式、牌阵名、主题与问题、选项定义、牌堆与逆位设置、每个牌位抽到了什么牌与正逆位、当前已生成的 AI 解析文本。
-R4. read_history_records — 检索「占卜记录」里的历史牌局（含过去保存的 AI 解析）。args: {"limit": 默认5最大20, "keyword": "可选：按问题/牌阵/牌名/解析文字模糊筛选", "spreadId": "可选：按牌阵筛选", "includeAiReading": true(只想先扫目录省 token 可设 false)}
-R5. read_card_library — 检索 78 张韦特塔罗牌库。args: {"query": "牌名或关键词如 月亮 / 限制", "suit": "可选 major/wands/cups/swords/pentacles 或中文花色", "limit": 默认6最大20, "detail": "brief(默认，关键词+建议+原型提示) 或 full(完整正逆位牌意正文)"}
-R6. read_spread_library — 查询牌阵库结构（内置 25 种 + 用户保存的自定义「我的牌阵」）。args: {"query": "可选：牌阵 id 或名称；不填返回全部牌阵目录"}。可用来确认 navigate 工具可用的 spreadId（含 custom_ 开头的自定义牌阵 id）与牌位含义。
+可用只读工具（name → args）：
+R1. get_workspace_index — 刷新目录索引。args: {}。
+R2. read_project_sections — 定点读某本书的创作区块（最常用）。args: {"sections":["key1","key2"],"bookId":"可选其他书id或书名","maxChars":默认16000,"offset":默认0(长文分页起点，建议单区块用),"archiveLimit":抽牌档案返回局数默认10}
+   可用 sections key（也可传单个字段英文名或中文别名如 "volumeGoal"/"初稿"/"批注"/"伏笔"/"知情锁"）：
+   basic(书名/题材/种子/避坑)、premiseSummary(立项骨架)、premiseNotes(开题笔记)、premiseAll(开题整包)、volume(本卷目标与走法)、character(视角人设)、ironRules(大纲铁律)、spoilerLines(边界线)、infoLocks(知情锁)、world(世界观全集)、worldNotes(仅七维)、worldOverview、worldTaboos、worldGlossary、referenceNotes(《》参考笔记)、clues(伏笔账本)、cluePairs(异常-解释配对)、chapterPlan(本章任务/已知未知/上章结尾/字数禁用词)、styleRules(文风规则)、bannedWords、choices(A/B拍板)、lastDraw(最近创作抽牌)、drawArchive(抽牌档案)、lastAiOutput(最近直连AI输出)、draftInitial(初稿)、draftEdited(修改稿)、draftAiReport(改稿报告)、draftNotes(C稿批注)、draftAll(改稿整包,长慎用)、chapters(章节列表)、characters(角色卡)。
+R3. read_table_state — 读牌桌实时状态。args: {"includeMeaning":false,"includeAiReading":true,"includeUnrevealed":false(默认不偷看未翻牌，仅用户明确要看才设true)}（含模式/牌阵/问题/选项/各牌位正逆牌面/已有 AI 解析）。
+R4. read_history_records — 检索历史占卜记录。args: {"limit":默认5最大20,"keyword":"可选关键词","spreadId":"可选牌阵id","includeAiReading":true(省 token 可设false)}。
+R5. read_card_library — 查 78 张牌库。args: {"query":"牌名或关键词如月亮","suit":"可选 major/wands/cups/swords/pentacles 或中文","limit":默认6最大20,"detail":"brief|full"}。
+R6. read_spread_library — 查牌阵库（内置 25 种+自定义牌阵）。args: {"query":"可选 id 或名称，不填返回全部目录"}（可查 navigate 可用的 spreadId）。
 
-按需读取策略（重要）：
-- 需要哪块读哪块，不要一上来就把 draftAll、全部历史、整副牌库无差别拉全；比如用户问「我这章伏笔有没有漏」，先读 clues + chapterPlan + 相关前文，而不是把全部项目倒出来。
-- 互不依赖的多个读取请求请在**同一条回复里一次性输出多个工具块**（一轮并行执行），减少来回轮数。
-- 长文（如初稿、修改稿）可能有几千字，只需读哪部分就传对应单个区块 key（不要默认拉 draftAll）；若返回末尾提示「续读请传 offset: N」，下一次必须带上同一个 offset: N 精准读后半段（续读时 sections 一次只放这一个区块，不要不带 offset 从头重读浪费上下文）。
-- 本轮已经拿到且没有被你修改过的资料，不要重复调用工具再读一遍；信息足够回答后就直接给用户答案。
-- 只有读取（没有调用写工具）时，你是「查阅了资料」，不要在回复里谎称已经修改或写入了工作台字段。`;
+读取规则：
+- 按需精准读，不要上来就拉 draftAll/全部历史/整副牌库；多个独立读取请在**同一条回复并发多个工具块**。
+- 长文分页若返回「续读请传 offset: N」，下一轮必须带同一个 offset 且 sections 只放这一个区块续读，不要从头重读。
+- 本轮已读到且未改过的内容不要重复读；资料够了直接给结论。只调用只读工具时属于「查阅资料」，严禁谎称已修改工作台。
+`;

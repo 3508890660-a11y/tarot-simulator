@@ -32,6 +32,28 @@ export function buildContinuationInstruction(extraInstruction = ''): string {
 3. 严格遵守最开始给你的原任务版式、字数、横线分隔或小节编号要求：若上文是编号列表或分节方案，请从本该出现的下一个编号/小节继续，不要从头重新编号，也不要只给总结。${extraInstruction.trim() ? `\n补充要求：${extraInstruction.trim()}` : ''}`;
 }
 
+export interface RoleMessage { role: 'user' | 'assistant'; content: string }
+
+/**
+ * 构造严格 user/assistant 交替的自动续写历史：
+ * 保留前序有效上下文对（最近最多 4 对完整 user/assistant）+ 本轮原任务 user + 已写正文 assistant，
+ * 既不丢首轮牌面/任务上下文，又保证相邻角色绝不重复（兼容 Anthropic 严格交替校验）。
+ */
+export function buildAutoContinueHistory(baseHistory: RoleMessage[] | undefined, originalPrompt: string, prevText: string): RoleMessage[] {
+  const pairs: { u: RoleMessage; a: RoleMessage }[] = [];
+  let pendingUser: RoleMessage | null = null;
+  for (const m of baseHistory || []) {
+    if (!m || (m.role !== 'user' && m.role !== 'assistant') || !String(m.content || '').trim()) continue;
+    if (m.role === 'user') pendingUser = m;
+    else if (m.role === 'assistant' && pendingUser) { pairs.push({ u: pendingUser, a: m }); pendingUser = null; }
+  }
+  const tailPairs = pairs.slice(-4);
+  const out: RoleMessage[] = [];
+  for (const p of tailPairs) out.push(p.u, p.a);
+  out.push({ role: 'user', content: originalPrompt || '（继续原任务）' }, { role: 'assistant', content: prevText });
+  return out;
+}
+
 const LEAD_IN_RE = /^(?:(?:好的|没问题|当然)[，,。!！\s]*)?(?:以下|下面)?(?:是)?(?:为你)?(?:继续|续写|接着写|后续)(?:的)?(?:正文|内容|部分|片段|回复|回答)?(?:如下)?[：:][ \t]*/;
 
 /** 把续写得到的增量文本干净地合并到 base 末尾 */
