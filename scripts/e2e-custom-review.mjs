@@ -352,6 +352,10 @@ async function main() {
       assert(!(await evalJs(`document.body.innerText.includes('星星问题标记')`)), '按牌筛选时不包含不含该牌的记录');
 
       // 勾选只看已写复盘 → 愚人那条未写反馈应被排除 → 筛出 0 条
+      // 先用唯一问题文本「愚人问题标记」锁定范围（避免随机抽出的自定义记录恰好含愚人 cardId=0 导致结果非确定性）
+      await evalJs(`window.__setVal(document.querySelector('select[aria-label="按牌筛选复盘"]'), 'all'); window.__setVal(document.querySelector('input[aria-label="复盘关键词筛选"]'), '愚人问题标记'); true;`);
+      await sleep(250);
+      assert(await evalJs(`document.querySelector('[data-review-filter-count]').innerText.includes('筛出 1 /')`), '按愚人问题标记关键词锁定到唯一未复盘种子记录');
       await evalJs(`document.querySelector('input[aria-label="只看写了事后反馈的记录"]').click(); true;`);
       await sleep(250);
       assert(await evalJs(`document.querySelector('[data-review-filter-count]').innerText.includes('筛出 0 /')`), '叠加「只看已写复盘」后未写反馈的愚人记录被排除');
