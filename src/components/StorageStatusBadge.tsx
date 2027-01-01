@@ -5,6 +5,7 @@ import {
 } from '@/lib/persistentStore';
 import { formatBytes, isQuotaCritical } from '@/lib/backup';
 import { MobileSyncPanel } from './MobileSyncPanel';
+import { UpdatePanel } from './UpdatePanel';
 
 interface Props {
   onExportFullBackup: () => void;
@@ -201,6 +202,8 @@ export const StorageStatusBadge: React.FC<Props> = ({ onExportFullBackup, onImpo
           {onBuildFullBackupText && onImportFullBackup && (
             <MobileSyncPanel onBuildFullBackupText={onBuildFullBackupText} onImportFullBackup={onImportFullBackup} />
           )}
+
+          <UpdatePanel />
         </div>
       )}
     </div>

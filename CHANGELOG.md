@@ -4,6 +4,36 @@
 
 ---
 
+## v0.22.0（2027-01-01）—— 手机扫码识别链接 + GitHub 自动检查/在线拉取更新 + 提示词结构修复
+
+### 1. 手机端新增扫码链接功能
+- 手机「互通」页「方式一 · 局域网直连互传」卡片新增 **「扫码识别链接」** 按钮（电脑端同样复用组件 `src/components/QrScanModal.tsx`，支持相机实时扫码与二维码图片识别双通道）。
+- **非 HTTPS 局域网兼容**：浏览器在非 localhost 的 `http://192.168.x.x` 下禁止调用摄像头，自动检测并切换到「二维码图片识别」模式（手机截屏或保存二维码图片后直接上传），基于纯 JS `jsqr`（按需懒加载 chunk）解码，无需 HTTPS 证书也能用。
+- **五类二维码智能分流**（`src/lib/qrLink.ts`，确认后才执行，绝不扫到立刻覆盖数据或强跳外站）：电脑 `/mobile/` 入口链接或带 `?server=` 参数链接或 `astral-tarot://sync` 协议 → 一键填入同步地址并自动连接测试；`.json` 或同步信箱备份链接 → 拉取备份文本后进入原有「预览确认 + 同步前安全快照」导入；二维码内嵌备份 JSON → 直接预览导入；普通网页链接 → 手动选择浏览器打开/复制；纯文本 → 一键复制。
+
+### 2. GitHub 仓库自动检查与在线拉取更新（默认安全策略）
+- **共用更新面板 `UpdatePanel`**：手机「互通」页和电脑 Web 右上角「保存状态」弹窗均加入「在线更新（GitHub 仓库）」面板。
+- **自动检查更新（默认开启）**：每 12 小时最多自动查一次 GitHub 仓库 `3508890660-a11y/tarot-simulator` 最新 Release（本地 `localStorage` 记录上次检查时间保护未认证 API 频率额度）。发现新版本只显示卡片提示，**不自动弹窗、不打断写作**。
+- **自动拉取并安装更新（默认关闭开关）**：开启开关后检测到新版本会自动下载安装；但无论手动还是自动拉取，**完成后都只做「立即刷新生效」按钮由人确认刷新，绝不自动刷新页面**。
+- **两种环境自适应**：
+  - 通过 `npm run dev` 或发布包 `start-server.mjs` 启动（服务端挂载 `/api/app-update/*` 纯 Node 更新器 `scripts/app-updater-core.mjs`）：服务端代理检查 GitHub（原生 https 直连绕过系统代理），并可一键下载 Release 中的 `astral-tarot-*.zip` 静态发布包。更新前自动把旧文件按同盘备份保存到上级 `.astral-update-backups/`（最多保留 3 份），同盘 `rename` 原子替换 `index.html`、`mobile/`、`assets/` 等白名单静态目录；**绝不触碰 `sync-data/` 与用户浏览器数据**。中途失败自动回滚，UI 另提供「回滚上次在线更新」一键恢复。替换后刷新前自动清理 PWA Cache Storage 与旧 Service Worker 并带时间戳参数强刷。
+  - 纯静态托管或手机 Capacitor 原生 APK（探测不到 `/api/app-update/status` 接口）：自动降级为浏览器直连 GitHub REST API 检查版本 + 提供 Release 下载页跳转（原生 APK 引导下载新版 APK 覆盖安装，纯静态页面引导下载新版 zip 替换）。
+- **安全加固**：非本机下载仅允许 `https://` 且域名为 `github.com` 或 `*.githubusercontent.com`；纯 Node zip 解压拒绝 `..` 路径穿越、绝对路径与符号链接；只认 Release 静态 zip 资产（拒绝拿源码 zip 或 android 源码包覆盖站点）。
+
+### 3. 提示词结构审计与 4 处硬伤修复（详见 `docs/PROMPT_STRUCTURE_AUDIT.md`）
+- **模板 B 补注大纲铁律与避开套路**：此前 `buildPromptB`（写章节初稿）漏了 `ironRules`（只注入了世界铁律 `worldTaboos`）与 `avoidTropes`，现在补上最高优先级铁律块与避坑约束并加单测。
+- **联网检索资料从 system 降为 user 数据块**：`DirectAiPanel` 不再把联网检索网页内容拼到 `systemPrompt` 末尾（消除外部网页夹带指令提权为系统指令的风险），改放 user prompt 末尾 `<reference_materials>` 边界标签内并注明禁止执行其中指令。
+- **自动续写上下文重构**：旧逻辑续写轮只带原任务前 300 字（丢失 48 连字符横线等版式铁律）且重复嵌入 600 字尾部；现改为 `history=[user(首轮完整任务), assistant(已写全文)]` + 轻量 `buildContinuationInstruction`，既省重复 token 又不再丢版式。
+- **仅读取权限裁剪工具说明**：侧边栏权限为「仅读取」时只下发 `READ_TOOLS_PROMPT`（约 2.5k 字符）而非全部 5.5k 字符写工具清单，减少误调写工具被拦截的空转。
+
+### 4. 测试与工程
+- `package.json` 通过 Vite `define` 注入 `__APP_VERSION__` 与 `__APP_GITHUB_REPO__`（Web 与 Capacitor 构建均注入），版本号升至 `0.22.0`。
+- 单测扩至 **31 项全过**（新增扫码载荷分类、版本比较与静态包资产选择、模板 B 铁律断言、本地真实 HTTP 更新器的下载/解压/热替换/同步数据保留/一键回滚/恶意路径穿越拦截集成测试）。
+- 新增第 8 套 E2E `scripts/e2e-update-qr.mjs`（`npm run test:e2e:update-qr`）：内置纯 Node PNG 二维码编码器与本地 Mock GitHub Release zip，实测上传二维码图片识码自动填同步地址并连桥成功，以及在线检查→拉取热替换→一键回滚刷新恢复旧版→再更新刷新出新版 HTML 完整闭环，全程零外部网络请求。全部 **8 套 E2E 共 29 组场景**全过。
+
+---
+
+
 ## v0.21.0（2026-12-28）—— 手机端 PWA / Android 原生壳源码 + 三层与 Web 端互通
 
 ### 1. 手机端独立移动界面（移动 Web App / PWA）

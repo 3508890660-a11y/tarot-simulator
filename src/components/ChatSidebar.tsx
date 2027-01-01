@@ -3,7 +3,7 @@ import { X, Send, Square, Bot, User, Settings2, Maximize2, Copy, Sparkles, Alert
 import type { CreativeProject, AiChatMessage } from '@/types/creative';
 import type { LiveTableSnapshot, ReadingRecord } from '@/types/tarot';
 import { bookDisplayTitle, type BookShelfBundle } from '@/lib/bookshelf';
-import { buildWorkspaceIndex, type ReadToolContext } from '@/lib/agentReadTools';
+import { buildWorkspaceIndex, READ_TOOLS_PROMPT, type ReadToolContext } from '@/lib/agentReadTools';
 import { callChatCompletion, callChatWithAutoContinue, isLengthFinishReason } from '@/lib/llmClient';
 import { buildContinuationPrompt, clampAutoContinueRounds, mergeContinuationText } from '@/lib/continuation';
 import { makeId } from '@/lib/random';
@@ -78,9 +78,13 @@ function buildSystemPrompt(project: CreativeProject, includeContext: boolean, to
       ? '5. 当前作品处于开题前期准备阶段：用户会做多轮探索与准备，鼓励多给候选方向、对比优劣并列出待验证问题；除非用户明确要求，不要把主角/反派/分卷一次全锁死，也不要催促用户立刻进入分卷。'
       : ''
   }`;
-  if (!includeContext) return base + (toolsEnabled ? AGENT_TOOLS_PROMPT + permissionModePrompt(permissionMode) + wsPrompt : '');
+  // 仅读取权限下只下发只读工具说明（省约 2.6k 字符且避免模型在只读模式反复尝试写工具被拦截），写权限下才附带完整写工具清单
+  const toolPromptBlock = permissionMode === 'readonly'
+    ? `${READ_TOOLS_PROMPT}\n\n【当前权限为「仅读取」】只输出只读工具调用，严禁输出修改/写入/跳转类工具调用；如需修改请把建议写在回复中供作者拍板。\n`
+    : AGENT_TOOLS_PROMPT;
+  if (!includeContext) return base + (toolsEnabled ? toolPromptBlock + permissionModePrompt(permissionMode) + wsPrompt : '');
   if (toolsEnabled) {
-    return `${base}\n\n${indexText || '（目录索引生成中，可用 get_workspace_index 工具获取）'}${AGENT_TOOLS_PROMPT}${permissionModePrompt(permissionMode)}${wsPrompt}`;
+    return `${base}\n\n${indexText || '（目录索引生成中，可用 get_workspace_index 工具获取）'}${toolPromptBlock}${permissionModePrompt(permissionMode)}${wsPrompt}`;
   }
 
   const parts: string[] = [];
@@ -100,7 +104,7 @@ function buildSystemPrompt(project: CreativeProject, includeContext: boolean, to
     ? '当前世界观模式为「现实/类现实」（七维 id 映射：origin=核心动力与稀缺资源，power=组织与权力结构，geography=空间与场景地图，daily=日常节律与群体文化，crack=现实矛盾与压力源，faith=价值观与心理禁忌，coreWorld=核心张力）'
     : '当前世界观模式为「架空幻想」（七维 id：origin=力量本源，power=权力制度，geography=地理资源，daily=日常民俗，crack=冲突裂缝，faith=信仰代价，coreWorld=核心张力）';
   parts.push(`【世界观维度映射】${wModeLine}`);
-  return `${base}\n\n以下是该作品目前已锁定的上下文（你的建议不得与之硬冲突，若用户明确要求改铁律，请提醒这会改动锁定骨架）：\n\n${parts.join('\n\n')}${toolsEnabled ? AGENT_TOOLS_PROMPT + permissionModePrompt(permissionMode) + wsPrompt : ''}`;
+  return `${base}\n\n以下是该作品目前已锁定的上下文（你的建议不得与之硬冲突，若用户明确要求改铁律，请提醒这会改动锁定骨架）：\n\n${parts.join('\n\n')}${toolsEnabled ? toolPromptBlock + permissionModePrompt(permissionMode) + wsPrompt : ''}`;
 }
 
 interface Props {

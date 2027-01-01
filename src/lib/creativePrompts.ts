@@ -151,7 +151,10 @@ ${project.premiseSummary.trim() ? `【全书已锁定立项骨架】${project.pr
 ${worldContextBlock(project).trimEnd()}
 ` : ''}${buildCharactersPromptBlock(project) ? `【多角色档案卡（严格按各卡欲望/心结/口癖写人，严禁让「秘密与底牌」提前说破）】
 ${buildCharactersPromptBlock(project)}
-` : ''}【本章任务与结果】${project.chapterTask || '（请填写一句话：本章谁做了什么动作，造成什么客观结果）'}
+` : ''}【大纲铁律（最高优先级，正文绝不能违背；若与本章设计冲突，优先守铁律）】
+${numberedOr(project.ironRules, '（暂无额外大纲铁律）')}
+【本章任务与结果】${project.chapterTask || '（请填写一句话：本章谁做了什么动作，造成什么客观结果）'}
+【想避开的俗套】${project.avoidTropes.trim() || '（默认避开误会硬拖、角色强行降智、巧合推进与强行升华）'}
 【牌位与心理机制】${cardLine}
 【本章信息上限（严禁越界）】
 - 角色此刻只知道：${project.knownInfo || '仅限已在前文亲眼看到或亲耳听到的信息'}；还不知道：${project.unknownInfo || '尚未解锁的真相与幕后动机'}；

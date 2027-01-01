@@ -251,8 +251,8 @@ async function main() {
       }
     };
 
-    await cdpSend('Page.enable');
     await cdpSend('Runtime.enable');
+    await cdpSend('Page.addScriptToEvaluateOnNewDocument', { source: `try{localStorage.setItem('astral-update-auto-check','false')}catch(e){}` });
     await cdpSend('Page.addScriptToEvaluateOnNewDocument', {
       source: `window.__shelfTrace = [];
         const __origPutTrace = IDBObjectStore.prototype.put;

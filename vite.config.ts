@@ -7,12 +7,31 @@ import { inspectAttr } from 'kimi-plugin-inspect-react'
 import { handleWebSearchApi, handleMcpProxyApi } from "./scripts/web-search-core.mjs"
 // @ts-expect-error 纯 Node mjs 局域网同步桥（无 ts 声明）
 import { handleMobileSyncApi } from "./scripts/mobile-sync-core.mjs"
+// @ts-expect-error 纯 Node mjs GitHub 在线更新器（无 ts 声明）
+import { createAppUpdateManager, handleAppUpdateApi } from "./scripts/app-updater-core.mjs"
+
+const APP_PKG = JSON.parse(fs.readFileSync(path.resolve(__dirname, "package.json"), "utf-8"))
 
 // 开发模式下提供 /api/web-search 与 /api/mcp-proxy 本地代理，避免浏览器跨域拦截
 function webSearchProxyPlugin(): Plugin {
   return {
     name: "astral-web-search-proxy",
     configureServer(server) {
+      const appUpdateManager = createAppUpdateManager({
+        rootDir: path.resolve(__dirname, "dist"),
+        apiBase: process.env.ASTRAL_UPDATE_API_BASE || undefined,
+        allowLocalUrls: process.env.ASTRAL_UPDATE_ALLOW_LOCAL === "1",
+      })
+      server.middlewares.use((req, res, next) => {
+        if (req.url && req.url.startsWith("/api/app-update")) {
+          Promise.resolve(handleAppUpdateApi(req, res, appUpdateManager)).catch((err: unknown) => {
+            if (!res.headersSent) { res.statusCode = 500; res.setHeader("Content-Type", "application/json; charset=utf-8"); }
+            res.end(JSON.stringify({ ok: false, error: (err as Error)?.message || String(err) }));
+          });
+          return;
+        }
+        next();
+      });
       server.middlewares.use((req, res, next) => {
         if (req.url && req.url.startsWith("/api/mobile-sync")) {
           Promise.resolve(handleMobileSyncApi(req, res)).catch((err: unknown) => {
@@ -70,6 +89,10 @@ function mobilePwaFilesPlugin(): Plugin {
 // https://vite.dev/config/
 export default defineConfig(({ command }) => ({
   base: './',
+  define: {
+    __APP_VERSION__: JSON.stringify(APP_PKG.version),
+    __APP_GITHUB_REPO__: JSON.stringify('3508890660-a11y/tarot-simulator'),
+  },
   plugins: [
     ...(command === 'serve' ? [inspectAttr(), webSearchProxyPlugin()] : []),
     react(),

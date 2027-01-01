@@ -5,7 +5,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { handleWebSearchApi, handleMcpProxyApi } from './web-search-core.mjs';
-import { handleMobileSyncApi, getLanAddresses } from './mobile-sync-core.mjs';;
+import { handleMobileSyncApi, getLanAddresses } from './mobile-sync-core.mjs';
+import { createAppUpdateManager, handleAppUpdateApi } from './app-updater-core.mjs';
+
+const appUpdateManager = createAppUpdateManager({
+  rootDir: path.dirname(fileURLToPath(import.meta.url)),
+  apiBase: process.env.ASTRAL_UPDATE_API_BASE || undefined,
+  allowLocalUrls: process.env.ASTRAL_UPDATE_ALLOW_LOCAL === '1',
+});;
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -36,6 +43,13 @@ const MIME = {
 
 const server = http.createServer((req, res) => {
   try {
+    if ((req.url || '').startsWith('/api/app-update')) {
+      Promise.resolve(handleAppUpdateApi(req, res, appUpdateManager)).catch((e) => {
+        if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: e?.message || String(e) }));
+      });
+      return;
+    }
     if ((req.url || '').startsWith('/api/mobile-sync')) {
       Promise.resolve(handleMobileSyncApi(req, res, { dir: path.join(root, 'sync-data') })).catch((e) => {
         if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });

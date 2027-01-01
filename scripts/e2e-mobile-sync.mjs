@@ -103,6 +103,7 @@ async function createDevice({ width = 1280, height = 900, mobile = false } = {})
   const { browserContextId } = await cdpSend('Target.createBrowserContext', { disposeOnDetach: false });
   const { targetId } = await cdpSend('Target.createTarget', { url: 'about:blank', browserContextId });
   const { sessionId } = await cdpSend('Target.attachToTarget', { targetId, flatten: true });
+  await cdpSend('Page.addScriptToEvaluateOnNewDocument', { source: `try{localStorage.setItem('astral-update-auto-check','false')}catch(e){}` }, sessionId);
   await cdpSend('Page.enable', {}, sessionId);
   await cdpSend('Runtime.enable', {}, sessionId);
   await cdpSend('Page.addScriptToEvaluateOnNewDocument', { source: PAGE_HELPERS }, sessionId);

@@ -4,9 +4,15 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 // 专供 Capacitor 原生壳打包的构建配置：根目录扁平输出 dist-mobile/index.html（base './' 保证 file/https 本地协议加载资源）
+const APP_PKG = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'));
+
 export default defineConfig({
   root: path.resolve(__dirname, 'mobile'),
   base: './',
+  define: {
+    __APP_VERSION__: JSON.stringify(APP_PKG.version),
+    __APP_GITHUB_REPO__: JSON.stringify('3508890660-a11y/tarot-simulator'),
+  },
   publicDir: path.resolve(__dirname, 'public'),
   plugins: [
     react(),

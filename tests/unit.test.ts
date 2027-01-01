@@ -722,3 +722,204 @@ test('局域网双向同步桥：双信箱独立、rev 自增、参数与结构�
     fsMod.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });
+
+
+import { parseQrPayload } from '../src/lib/qrLink';
+import { compareVersions, computeHasUpdate, normalizeGithubReleaseJson } from '../src/lib/appUpdate';
+import { buildPromptB } from '../src/lib/creativePrompts';
+import { buildContinuationInstruction } from '../src/lib/continuation';
+// @ts-expect-error 纯 Node mjs 模块无 TS 声明
+import { createAppUpdateServer, extractZipBufferToDir } from '../scripts/app-updater-core.mjs';
+import zlibMod from 'node:zlib';
+import httpMod from 'node:http';
+
+test('扫码链接解析：同步地址、手机页链接、备份链接、内嵌 JSON、普通链接与文本分类正确', () => {
+  const s1 = parseQrPayload('http://192.168.1.8:8080/mobile/');
+  assert.equal(s1.kind, 'sync-url');
+  if (s1.kind === 'sync-url') assert.equal(s1.url, 'http://192.168.1.8:8080');
+
+  const s2 = parseQrPayload('astral-tarot://sync?server=http%3A%2F%2F192.168.1.20%3A3000');
+  assert.equal(s2.kind, 'sync-url');
+  if (s2.kind === 'sync-url') assert.equal(s2.url, 'http://192.168.1.20:3000');
+
+  const s3 = parseQrPayload('192.168.1.99:8080');
+  assert.equal(s3.kind, 'sync-url');
+  if (s3.kind === 'sync-url') assert.equal(s3.url, 'http://192.168.1.99:8080');
+
+  const b1 = parseQrPayload('https://raw.githubusercontent.com/abc/def/main/backup.json');
+  assert.equal(b1.kind, 'backup-link');
+
+  const rawJson = JSON.stringify({ shelf: { books: [{ id: 'b1' }] } });
+  const b2 = parseQrPayload(rawJson);
+  assert.equal(b2.kind, 'backup-json');
+
+  const u1 = parseQrPayload('https://github.com/3508890660-a11y/tarot-simulator/releases');
+  assert.equal(u1.kind, 'url');
+
+  const t1 = parseQrPayload('今晚八点开题讨论');
+  assert.equal(t1.kind, 'text');
+});
+
+test('在线更新版本比较与 Release JSON 解析：只认 Release 的静态 zip 资产', () => {
+  assert.equal(compareVersions('0.22.0', '0.21.10'), 1);
+  assert.equal(compareVersions('v0.21.0', '0.21.0'), 0);
+  assert.equal(computeHasUpdate('0.21.0', 'v0.22.0'), true);
+  assert.equal(computeHasUpdate('0.22.0', 'v0.21.9'), false);
+  assert.equal(computeHasUpdate('0.22.0', 'nightly-build'), false);
+
+  const info = normalizeGithubReleaseJson({
+    tag_name: 'v0.22.0',
+    assets: [
+      { name: 'astral-mobile-android-source-v0.22.0.zip', browser_download_url: 'https://example.com/src.zip' },
+      { name: 'astral-tarot-v0.22.0.zip', browser_download_url: 'https://example.com/web.zip' },
+    ],
+  }, '0.21.0', 'a/b');
+  assert.equal(info.hasUpdate, true);
+  assert.equal(info.zipAssetUrl, 'https://example.com/web.zip', '必须选中 astal-tarot 前端发布包而不是 android source 包');
+});
+
+test('提示词修复回归：模板 B 补注大纲铁律与避开套路，自动续写轻指令不重复尾部', () => {
+  const p = baseProject({ ironRules: '女主绝不在雨夜独自出门', avoidTropes: '误会拖五章', chapterTask: '女主修好台灯' });
+  const b = buildPromptB(p);
+  assert.ok(b.includes('大纲铁律（最高优先级，正文绝不能违背') && b.includes('女主绝不在雨夜独自出门'), '模板 B 必须注入大纲铁律');
+  assert.ok(b.includes('误会拖五章'), '模板 B 必须注入避开套路');
+  const instr = buildContinuationInstruction();
+  assert.ok(instr.length < 500 && !instr.includes('……'), '自动续写轻指令短小且不重复嵌入 600 字尾部');
+});
+
+function makeZipTestBuffer(files: { name: string; content: string }[]): Buffer {
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf: Buffer) => {
+    let c = 0xffffffff;
+    for (const byte of buf) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const parts: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const f of files) {
+    const nameBuf = Buffer.from(f.name, 'utf8');
+    const data = Buffer.from(f.content, 'utf8');
+    const comp = zlibMod.deflateRawSync(data);
+    const crc = crc32(data);
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(8, 8);
+    lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(comp.length, 18); lh.writeUInt32LE(data.length, 22);
+    lh.writeUInt16LE(nameBuf.length, 26); lh.writeUInt16LE(0, 28);
+    const ch = Buffer.alloc(46);
+    ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(8, 10);
+    ch.writeUInt32LE(crc, 16); ch.writeUInt32LE(comp.length, 20); ch.writeUInt32LE(data.length, 24);
+    ch.writeUInt16LE(nameBuf.length, 28); ch.writeUInt32LE((0o100644 << 16) >>> 0, 38); ch.writeUInt32LE(offset, 42);
+    parts.push(lh, nameBuf, comp);
+    centrals.push(Buffer.concat([ch, nameBuf]));
+    offset += lh.length + nameBuf.length + comp.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(files.length, 8); eocd.writeUInt16LE(files.length, 10);
+  eocd.writeUInt32LE(cd.length, 12); eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, cd, eocd]);
+}
+
+test('GitHub 在线更新器：真实检查/下载/解压/热替换/同步目录不动/一键回滚与路径穿越拦截', async () => {
+  const tmpBase = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'astral-updater-test-'));
+  const appRoot = pathMod.join(tmpBase, 'site');
+  fsMod.mkdirSync(pathMod.join(appRoot, 'mobile'), { recursive: true });
+  fsMod.mkdirSync(pathMod.join(appRoot, 'assets'), { recursive: true });
+  fsMod.mkdirSync(pathMod.join(appRoot, 'sync-data'), { recursive: true });
+  fsMod.writeFileSync(pathMod.join(appRoot, 'index.html'), 'OLD INDEX');
+  fsMod.writeFileSync(pathMod.join(appRoot, 'mobile', 'index.html'), 'OLD MOBILE');
+  fsMod.writeFileSync(pathMod.join(appRoot, 'assets', 'old.js'), 'old');
+  fsMod.writeFileSync(pathMod.join(appRoot, 'sync-data', 'keep.txt'), 'KEEP SYNC DATA');
+
+  const goodZip = makeZipTestBuffer([
+    { name: 'astral-tarot-v0.22.0/index.html', content: 'NEW INDEX MARKER' },
+    { name: 'astral-tarot-v0.22.0/mobile/index.html', content: 'NEW MOBILE MARKER' },
+    { name: 'astral-tarot-v0.22.0/assets/new.js', content: 'new-script' },
+    { name: 'astral-tarot-v0.22.0/VERSION.txt', content: 'Version: v0.22.0' },
+  ]);
+  const evilZip = makeZipTestBuffer([
+    { name: '../escaped-pwn.txt', content: 'pwned' },
+    { name: 'astral-tarot-v0.23.0/index.html', content: 'EVIL INDEX' },
+  ]);
+
+  let currentZip = goodZip;
+  const ghServer = httpMod.createServer((req, res) => {
+    if (req.url?.startsWith('/asset.zip')) { res.writeHead(200, { 'Content-Type': 'application/zip' }); res.end(currentZip); return; }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      tag_name: 'v0.22.0', name: 'v0.22.0 测试版', body: '更新说明文本', html_url: 'http://127.0.0.1/release',
+      assets: [{ name: 'astral-tarot-v0.22.0.zip', browser_download_url: `http://127.0.0.1:${(ghServer.address() as { port: number }).port}/asset.zip` }],
+    }));
+  });
+  ghServer.listen(0, '127.0.0.1');
+  await eventsMod.once(ghServer, 'listening');
+  const ghBase = `http://127.0.0.1:${(ghServer.address() as { port: number }).port}`;
+
+  const upServer = createAppUpdateServer({ rootDir: appRoot, currentVersion: '0.21.0', apiBase: ghBase, allowLocalUrls: true });
+  upServer.listen(0, '127.0.0.1');
+  await eventsMod.once(upServer, 'listening');
+  const upBase = `http://127.0.0.1:${(upServer.address() as { port: number }).port}`;
+
+  const pollTask = async () => {
+    for (let i = 0; i < 60; i++) {
+      const s = await fetch(`${upBase}/api/app-update/status`).then((r) => r.json()) as { task: { phase: string; message: string }; currentVersion: string };
+      if (s.task.phase === 'done' || s.task.phase === 'error') return s;
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    throw new Error('轮询更新任务超时');
+  };
+
+  try {
+    const st0 = await fetch(`${upBase}/api/app-update/status`).then((r) => r.json()) as { ok: boolean; currentVersion: string };
+    assert.equal(st0.ok, true);
+    assert.equal(st0.currentVersion, '0.21.0');
+
+    const chk = await fetch(`${upBase}/api/app-update/check`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then((r) => r.json()) as { ok: boolean; result: { hasUpdate: boolean; zipAssetUrl: string } };
+    assert.equal(chk.ok, true);
+    assert.equal(chk.result.hasUpdate, true);
+    assert.equal(chk.result.zipAssetUrl, `${ghBase}/asset.zip`);
+
+    const ap1 = await fetch(`${upBase}/api/app-update/apply`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ assetUrl: chk.result.zipAssetUrl, tag: 'v0.22.0' }) });
+    assert.equal(ap1.status, 202);
+    const r1 = await pollTask();
+    assert.equal(r1.task.phase, 'done', r1.task.message);
+    assert.equal(r1.currentVersion, '0.22.0');
+    assert.ok(fsMod.readFileSync(pathMod.join(appRoot, 'index.html'), 'utf-8').includes('NEW INDEX MARKER'));
+    assert.ok(fsMod.existsSync(pathMod.join(appRoot, 'assets', 'new.js')));
+    assert.ok(!fsMod.existsSync(pathMod.join(appRoot, 'assets', 'old.js')), '旧 assets 目录应被干净替换');
+    assert.equal(fsMod.readFileSync(pathMod.join(appRoot, 'sync-data', 'keep.txt'), 'utf-8'), 'KEEP SYNC DATA');
+
+    // 一键回滚恢复旧文件
+    const rb = await fetch(`${upBase}/api/app-update/rollback`, { method: 'POST' }).then((r) => r.json()) as { ok: boolean };
+    assert.equal(rb.ok, true);
+    assert.equal(fsMod.readFileSync(pathMod.join(appRoot, 'index.html'), 'utf-8'), 'OLD INDEX');
+    assert.ok(fsMod.existsSync(pathMod.join(appRoot, 'assets', 'old.js')));
+
+    // 非白名单域名资产 URL 拒绝（400）
+    const badDomain = await fetch(`${upBase}/api/app-update/apply`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ assetUrl: 'https://evil.example.com/a.zip' }) });
+    assert.equal(badDomain.status, 400);
+
+    // 路径穿越恶意 zip 在解压阶段被拒，rootDir 保持原样，外部不出现 escaped-pwn.txt
+    currentZip = evilZip;
+    await fetch(`${upBase}/api/app-update/apply`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ assetUrl: `${ghBase}/asset.zip`, tag: 'v0.23.0' }) });
+    const r2 = await pollTask();
+    assert.equal(r2.task.phase, 'error');
+    assert.ok(r2.task.message.includes('安全限制'), r2.task.message);
+    assert.ok(!fsMod.existsSync(pathMod.join(tmpBase, 'escaped-pwn.txt')), '绝不写出越界文件');
+    assert.equal(fsMod.readFileSync(pathMod.join(appRoot, 'index.html'), 'utf-8'), 'OLD INDEX');
+
+    // 纯函数接口也验证
+    assert.throws(() => extractZipBufferToDir(evilZip, pathMod.join(tmpBase, 'out')), /安全限制/);
+  } finally {
+    upServer.closeAllConnections?.(); ghServer.closeAllConnections?.();
+    await new Promise<void>((r) => upServer.close(() => r()));
+    await new Promise<void>((r) => ghServer.close(() => r()));
+    fsMod.rmSync(tmpBase, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});

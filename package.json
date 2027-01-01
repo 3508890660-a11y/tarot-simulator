@@ -1,7 +1,7 @@
 {
   "name": "astral-tarot",
   "private": true,
-  "version": "0.21.0",
+  "version": "0.22.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,7 +12,7 @@
     "prebuild": "node scripts/sync-art-manifest.mjs",
     "pack:release": "npm run build && node scripts/pack-release.mjs",
     "test": "node scripts/run-tests.mjs",
-    "test:e2e": "node scripts/e2e-persistence.mjs && node scripts/e2e-chapters-permissions.mjs && node scripts/e2e-characters-archive.mjs && node scripts/e2e-threads-offset.mjs && node scripts/e2e-zoom-websearch.mjs && node scripts/e2e-custom-review.mjs && node scripts/e2e-mobile-sync.mjs",
+    "test:e2e": "node scripts/e2e-persistence.mjs && node scripts/e2e-chapters-permissions.mjs && node scripts/e2e-characters-archive.mjs && node scripts/e2e-threads-offset.mjs && node scripts/e2e-zoom-websearch.mjs && node scripts/e2e-custom-review.mjs && node scripts/e2e-mobile-sync.mjs && node scripts/e2e-update-qr.mjs",
     "test:e2e:persistence": "node scripts/e2e-persistence.mjs",
     "test:e2e:chapters": "node scripts/e2e-chapters-permissions.mjs",
     "test:e2e:characters": "node scripts/e2e-characters-archive.mjs",
@@ -21,7 +21,8 @@
     "test:e2e:custom": "node scripts/e2e-custom-review.mjs",
     "build:mobile": "vite build --config vite.mobile.config.ts",
     "cap:sync": "npm run build:mobile && cap sync android && node scripts/fix-android-sdk-literals.mjs",
-    "test:e2e:mobile": "node scripts/e2e-mobile-sync.mjs"
+    "test:e2e:mobile": "node scripts/e2e-mobile-sync.mjs",
+    "test:e2e:update-qr": "node scripts/e2e-update-qr.mjs"
   },
   "dependencies": {
     "@capacitor/core": "^7.6.11",
@@ -58,6 +59,7 @@
     "date-fns": "^4.1.0",
     "embla-carousel-react": "^8.6.0",
     "input-otp": "^1.4.2",
+    "jsqr": "^1.4.0",
     "lucide-react": "^0.562.0",
     "next-themes": "^0.4.6",
     "react": "^19.2.0",

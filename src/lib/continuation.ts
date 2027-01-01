@@ -24,6 +24,14 @@ export function buildContinuationPrompt(existingText: string, extraInstruction =
 ${extraInstruction.trim() ? `\n补充要求：${extraInstruction.trim()}` : ''}`;
 }
 
+/** 自动续写专用轻量指令：完整已写正文已通过上一条 assistant 消息提供，无需在 user 消息里再重复 600 字尾部 */
+export function buildContinuationInstruction(extraInstruction = ''): string {
+  return `请紧接你上一条回复的末尾断点继续往下写，要求：
+1. 直接输出后续正文本身，不要写「好的」「以下是继续内容」等任何开场白、解释或复述。
+2. 不要重复上面已经写过的句子或段落；如果末尾是半句话或半个词，直接从断字处把那句话接完。
+3. 严格遵守最开始给你的原任务版式、字数、横线分隔或小节编号要求：若上文是编号列表或分节方案，请从本该出现的下一个编号/小节继续，不要从头重新编号，也不要只给总结。${extraInstruction.trim() ? `\n补充要求：${extraInstruction.trim()}` : ''}`;
+}
+
 const LEAD_IN_RE = /^(?:(?:好的|没问题|当然)[，,。!！\s]*)?(?:以下|下面)?(?:是)?(?:为你)?(?:继续|续写|接着写|后续)(?:的)?(?:正文|内容|部分|片段|回复|回答)?(?:如下)?[：:][ \t]*/;
 
 /** 把续写得到的增量文本干净地合并到 base 末尾 */

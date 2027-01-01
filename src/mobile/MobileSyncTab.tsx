@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Smartphone, RefreshCw, ArrowDownToLine, ArrowUpFromLine, Share2, Copy, Upload, FileJson, Link2, ShieldCheck } from 'lucide-react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Smartphone, RefreshCw, ArrowDownToLine, ArrowUpFromLine, Share2, Copy, Upload, FileJson, Link2, ShieldCheck, QrCode } from 'lucide-react';
 import { parseFullBackupText } from '@/lib/backup';
 import {
   fetchSyncInfo, pullSyncBackup, pushSyncBackup, normalizeServerUrl,
@@ -9,6 +9,9 @@ import { useLocalStorage } from '@/hooks/useLocalStorage';
 import type { MobileData } from './shared';
 import { BottomSheet, btnMint, btnPrimary, btnSecondary, cardCls, inputCls, labelCls } from './ui';
 import { downloadTextFile as downloadTextMobile } from '@/lib/exportSpread';
+import { UpdatePanel } from '@/components/UpdatePanel';
+
+const QrScanModal = lazy(() => import('@/components/QrScanModal').then((m) => ({ default: m.QrScanModal })));
 
 async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; } catch {
@@ -35,6 +38,7 @@ export const MobileSyncTab: React.FC<{ data: MobileData; notice: (msg: string) =
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [pendingImport, setPendingImport] = useState<{ text: string; summary: string; label: string } | null>(null);
+  const [scanOpen, setScanOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const serverUrl = normalizeServerUrl(serverInput);
@@ -154,6 +158,9 @@ export const MobileSyncTab: React.FC<{ data: MobileData; notice: (msg: string) =
           <button type="button" aria-label="测试局域网连接" onClick={checkConnection} disabled={conn.state === 'checking'} className={btnSecondary}>
             <RefreshCw size={13} className="mr-1 inline" /> {conn.state === 'checking' ? '连接中…' : '连接测试'}
           </button>
+          <button type="button" aria-label="手机扫码识别链接" onClick={() => setScanOpen(true)} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[#8fd3c8]/45 px-3 py-1.5 text-xs font-semibold text-[#8fd3c8]">
+            <QrCode size={14} /> 扫码识别链接
+          </button>
           {conn.state === 'ok' && <span className="text-[11px] text-[#b4f0cf]">在线</span>}
         </div>
         {conn.text && (
@@ -223,6 +230,29 @@ export const MobileSyncTab: React.FC<{ data: MobileData; notice: (msg: string) =
       </div>
 
       {/* 导入确认弹层 */}
+      <UpdatePanel notice={notice} />
+
+      <Suspense fallback={null}>
+        <QrScanModal
+          open={scanOpen}
+          onClose={() => setScanOpen(false)}
+          onApplyServerUrl={async (url) => {
+            setServerInput(url);
+            setConn({ state: 'checking', text: `已填入扫码地址 ${url}，正在连接测试…` });
+            try {
+              const info = await fetchSyncInfo(url);
+              setStatus(info);
+              setConn({ state: 'ok', text: `扫码连接成功：已连上电脑同步桥（${url}）` });
+              notice('扫码同步地址已应用，连接成功');
+            } catch (e) {
+              setConn({ state: 'error', text: `已填入扫码地址 ${url}，连接失败：${e instanceof Error ? e.message : '无法连接'}。请确认与电脑同一 Wi-Fi 后点「连接测试」重试。` });
+              notice('已填入扫码地址，可稍后手动点连接测试');
+            }
+          }}
+          onImportBackupText={(text, label) => previewImportText(text, label)}
+        />
+      </Suspense>
+
       <BottomSheet open={Boolean(pendingImport)} title="确认导入并覆盖当前数据？" onClose={() => setPendingImport(null)}>
         {pendingImport && (
           <div className="space-y-4">

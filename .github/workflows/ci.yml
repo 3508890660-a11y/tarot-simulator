@@ -44,7 +44,7 @@ jobs:
       - name: 生产构建（硬门禁）
         run: npm run build
 
-      - name: 无头 Chrome 端到端测试（6 套共 23 组，本地 Mock 零真实额度）
+      - name: 无头 Chrome 端到端测试（8 套共 29 组，本地 Mock 零真实额度）
         env:
           # e2e-chrome.mjs 也会自动探测 google-chrome；显式写出便于排障
           CHROME_PATH: /usr/bin/google-chrome
